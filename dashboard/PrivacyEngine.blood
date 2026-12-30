@@ -1,0 +1,300 @@
+namespace watch
+
+// Only categorical observations survive a scan. No URL, payload or identifier is logged.
+@derive(Copy, std.Eq)
+struct Hit {
+    pixel: bool = false,
+    script: bool = false,
+    summit: bool = false,
+    reporter: bool = false,
+    schedule: bool = false,
+    skipped: bool = false,
+}
+
+fn has(data: [u8], word: str) -> bool {
+    std.bytes.find(data, 0, data.len(), word) < data.len()
+}
+
+fn code(data: [u8]) -> Hit {
+    let summit = has(data, "glistening_summit") || has(data, "glisteningSummit")
+    Hit {
+        summit,
+        reporter: summit && has(data, "device_check_token") && has(data, "browser_report"),
+        script: has(data, "s-122.js") && has(data, "_sift"),
+    }
+}
+
+// Apple Compression.framework, COMPRESSION_BROTLI. Blood supplies each slice length.
+extern service Compression {
+    fn expand(mut out: [u8], input: [u8], @ptr scratch: Option<[u8]>, algorithm: u32) -> u64 = "compression_decode_buffer"
+}
+
+fn brotli(data: [u8]) -> Hit needs { Compression } {
+    if data.is_empty() { return Hit { skipped: true } }
+    {
+        let max: u64 = 8388608
+        let size = std.num.min(max, 4096 + data.len() * 6)
+        loop {
+            let buf = std.bytes.Bytes.zeroed(size)
+            let written = Compression.expand(mut buf.slice_mut(0, size), data, .None, 0xB02)
+            if written == 0 { return Hit { skipped: true } }
+            if written < size { return code(buf.view_of()[0..written]) }
+            if size == max { return Hit { skipped: true } }
+            size = std.num.min(max, size * 2)
+        }
+    }
+}
+
+fn decode(data: [u8], meta: [u8]) -> Hit needs { Compression } {
+    let cap: u64 = 8388608
+    if has(meta, "content-encoding:zstd") || has(meta, "content-encoding: zstd") {
+        let decoded = std.compress.zstd.decompress(data, cap) ?? return Hit { skipped: true }
+        return code(decoded)
+    }
+    if has(meta, "content-encoding:gzip") || has(meta, "content-encoding: gzip") {
+        let decoded = std.compress.gzip.decompress(data, cap) ?? return Hit { skipped: true }
+        return code(decoded)
+    }
+    if has(meta, "content-encoding:br") || has(meta, "content-encoding: br") { return brotli(data) }
+    // With a shared dictionary, Chromium can store already-decoded JavaScript.
+    if has(meta, "content-encoding:dcz") && (has(data, "export") || has(data, "function")) { return code(data) }
+    if has(meta, "content-encoding:") { return Hit { skipped: true } }
+    code(data)
+}
+
+// Chromium simple cache v5. Require a complete record and a matching response.
+// The host is anchored to the cache key, never matched within another URL.
+fn classify(key: [u8], body: [u8], meta: [u8]) -> Hit needs { Compression } {
+    let cut = std.bytes.find_byte(key, 0, key.len(), 63)
+    let base = std.text.from_utf8_slice(key[0..cut]) ?? return Hit { skipped: true }
+    let prefix = "1/0/https://s-cdn.anthropic.com/"
+    if base.starts_with(prefix) {
+        let ok = has(meta, "HTTP/1.1 200") || has(meta, "HTTP/2 200")
+        if !ok { return Hit {} }
+        let pixel = base.starts_with("1/0/https://s-cdn.anthropic.com/images/") &&
+            base.ends_with(".gif") && cut < key.len() && has(key, "bk=") &&
+            has(meta, "image/gif") && body.len() >= 10 &&
+            (has(body[0..6], "GIF89a") || has(body[0..6], "GIF87a")) &&
+            body[6] == 1 && body[7] == 0 && body[8] == 1 && body[9] == 0
+        return Hit { pixel, script: base.starts_with("1/0/https://s-cdn.anthropic.com/js/s-") && base.ends_with(".js") }
+    }
+    if (base.starts_with("1/0/https://assets-proxy.anthropic.com/") ||
+        base.starts_with("1/0/https://claude.ai/") ||
+        base.starts_with("1/0/https://assets.claude.ai/")) && base.ends_with(".js") {
+        return decode(body, meta)
+    }
+    Hit {}
+}
+
+fn cache(data: [u8]) -> Hit needs { Compression } {
+    let n = data.len()
+    let skip = Hit { skipped: true }
+    if n < 72 { return skip }
+    let head = std.bytes.Reader.new(data)
+    if (head.u64_le() ?? 0) != 0xfcfb6d1ba7725c30u64 || (head.u32_le() ?? 0) != 5 { return skip }
+    let key_end = 24 + (head.u32_le() ?? 0).to_u64()
+    let tail = std.bytes.Reader.new(data[n-24..n])
+    if (tail.u64_le() ?? 0) != 0xf4fa6f45970d41d8u64 { return skip }
+    let flags = tail.u32_le() ?? 0
+    let _ = tail.u32_le()
+    let meta_size = (tail.u32_le() ?? 0).to_u64()
+    let digest: u64 = if (flags & 2) != 0 { 32 } else { 0 }
+    if key_end + meta_size + digest + 48 > n { return skip }
+    let end = n - 24 - digest
+    let begin = end - meta_size
+    classify(data[24..key_end], data[key_end..begin-24], data[begin..end])
+}
+
+@derive(Copy, std.Eq)
+enum Source { Http, Dictionary, Storage }
+
+fn inspect(path: str, kind: Source) -> Hit needs { std.sys.Fs, Compression } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    let hit = try { read_file(fd, kind)? }
+    std.sys.Fs.close(move fd)?
+    hit?
+}
+
+fn read_file(fd: std.os.Fd, kind: Source) -> Hit needs { std.sys.Fs, Compression } fails { std.sys.IoError } {
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != std.sys.FileKind.File || info.len > 8388608 { return Hit { skipped: true } }
+    let bytes = std.bytes.Bytes.new()
+    if kind == Source.Http && info.len > 256 {
+        let _ = std.sys.Fs.read_at(fd, 0, 256, mut bytes)?
+        if !has(bytes, "https://assets-proxy.anthropic.com/") && !has(bytes, "https://s-cdn.anthropic.com/") &&
+            !has(bytes, "https://assets.claude.ai/") && !has(bytes, "https://claude.ai/") { return Hit {} }
+        bytes.clear()
+    }
+    if std.sys.Fs.read_at(fd, 0, info.len, mut bytes)? != info.len { return Hit { skipped: true } }
+    match kind {
+        .Storage => Hit { schedule: has(bytes, "glistening_summit.next") || has(bytes, "glistening_summit.last") },
+        .Dictionary => code(bytes),
+        .Http => cache(bytes),
+    }
+}
+
+@derive(Copy)
+struct Memo { changed: i64, inode: u64, hit: Hit }
+
+@derive(std.Eq, std.Json)
+struct Totals {
+    count: u64 = 0, missing: u64 = 0, skipped: u64 = 0, pixels: u64 = 0,
+    scripts: u64 = 0, summit: u64 = 0, reports: u64 = 0, schedules: u64 = 0,
+    pixel_dates: Vec<i64> = [], summit_dates: Vec<i64> = [],
+    latest: i64 = 0, latest_sum: i64 = 0, latest_script: i64 = 0,
+}
+
+fn tally(mut r: Totals, hit: Hit, at: i64) {
+    r.count += 1
+    if hit.skipped { r.skipped += 1 }
+    if hit.script {
+        r.scripts += 1
+        if at > r.latest_script { r.latest_script = at }
+    }
+    if hit.pixel {
+        r.pixels += 1
+        if r.pixel_dates.len() < 2048 { r.pixel_dates.push(at) }
+        if at > r.latest { r.latest = at }
+    }
+    if hit.summit {
+        r.summit += 1
+        if r.summit_dates.len() < 2048 { r.summit_dates.push(at) }
+        if at > r.latest_sum { r.latest_sum = at }
+    }
+    if hit.reporter { r.reports += 1 }
+    if hit.schedule { r.schedules += 1 }
+}
+
+fn scan_dir(dir: str, kind: Source, old: Map<str,Memo>, mut fresh: Map<str,Memo>, mut r: Totals)
+needs { std.sys.Fs, Compression } {
+    if (std.sys.Fs.stat(dir) ?? { r.missing += 1; return }).kind != std.sys.FileKind.Dir {
+        r.missing += 1
+        return
+    }
+    let items = std.sys.Fs.list(dir) ?? { r.missing += 1; return }
+    for item in items {
+        let name = item.name
+        if kind == Source.Storage {
+            if !name.ends_with(".ldb") && !name.ends_with(".log") { continue }
+        } else if !name.ends_with("_0") { continue }
+        let path = std.path.join(dir, name)
+        let info = std.sys.Fs.stat(path) ?? { r.skipped += 1; continue }
+        if info.kind != std.sys.FileKind.File { r.skipped += 1; continue }
+        let previous = old.lookup(path)
+        let hit = if previous is .Some(saved) && !saved.hit.skipped && saved.changed == info.changed.ns && saved.inode == info.inode {
+            saved.hit
+        } else { inspect(path, kind) ?? Hit { skipped: true } }
+        tally(mut r, hit, info.modified.ns)
+        fresh.insert(move path, Memo { changed: info.changed.ns, inode: info.inode, hit })
+    }
+}
+
+
+fn row4() -> str { "0.0.0.0 s-cdn.anthropic.com # Claude-Sift-privacy-v1" }
+fn row6() -> str { ":: s-cdn.anthropic.com # Claude-Sift-privacy-v1" }
+
+fn rule(text: str) -> str {
+    let marked: u64 = 0
+    for line in text.lines() {
+        if line == row4() || line == row6() { marked += 1; continue }
+        if line.contains("Claude-Sift-privacy-v1") { return "conflict" }
+        let lower = std.bytes.Bytes.new()
+        for byte in std.bytes.of_str(line) {
+            if byte == 35 { break }
+            lower.push_byte(std.text.ascii_lower(byte))
+        }
+        if (lower.to_str() ?? return "conflict").contains("s-cdn.anthropic.com") { return "conflict" }
+    }
+    if marked == 0 { return "absent" }
+    if marked == 2 && text.contains("${row4()}\n") && text.contains("${row6()}\n") { return "installed" }
+    "conflict"
+}
+
+// One command per scan. A closed input ends the worker, including on parent exit.
+// No privileged functions or hosts-file writes in the dashboard build.
+@derive(std.Json)
+struct Snapshot {
+    totals: Totals,
+    hosts: str,
+    finished: i64,
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Compression } {
+        let .Some(home) = std.sys.Env.var("HOME") else { return 1 }
+        if !home.starts_with("/") { return 1 }
+        let root = "$home/Library/Application Support/Claude"
+        let previous = Map.new<str,Memo>()
+        loop {
+            let request = std.bytes.Bytes.new()
+            let amount = std.sys.Stdio.read_in(mut request) ?? return 1
+            if amount == 0 { return 0 }
+            let fresh = Map.new<str,Memo>()
+            let r = Totals {}
+            scan_dir("$root/Cache.noindex/Cache_Data", .Http, previous, mut fresh, mut r)
+            scan_dir("$root/Shared Dictionary/cache", .Dictionary, previous, mut fresh, mut r)
+            scan_dir("$root/Local Storage/leveldb", .Storage, previous, mut fresh, mut r)
+            let state = try { rule(std.sys.Fs.read_text("/private/etc/hosts")?) } catch {
+                _ => { std.sys.Stdio.eprintln("Hosts unavailable"); "unavailable" }
+            }
+            let result = Snapshot { totals: move r, hosts: move state, finished: std.sys.Clock.wall().ns }
+            let line = std.json.encode(result)
+            std.sys.Stdio.write_out("$line\n") ?? return 1
+            previous = move fresh
+        }
+    }
+}
+test "distinguish a reporting component from a generic reference" {
+    assert code("cai_glistening_summit").summit
+    assert !code("glisteningSummit").reporter
+    assert code("glistening_summit device_check_token browser_report").reporter
+    assert !code("device_check_token browser_report").summit
+    assert !code("glistening_galaxy").summit
+    assert !code("siftDown").script
+    assert code("s-122.js _sift").script
+}
+
+test "zstd gzip and Brotli" {
+    provide { Compression } {
+        let z = std.compress.zstd.compress("glistening_summit")
+        let g = std.compress.gzip.compress("glistening_summit")
+        let br: Vec<u8> = [11,8,128,103,108,105,115,116,101,110,105,110,103,95,115,117,109,109,105,116,3]
+        assert decode(z, "content-encoding:zstd").summit
+        assert decode(g, "content-encoding:gzip").summit
+        assert decode(br, "content-encoding:br").summit
+        assert decode("export glisteningSummit", "content-encoding:dcz").summit
+        assert decode("bad", "content-encoding:zstd").skipped
+    }
+}
+
+test "truncated records and bad lengths" {
+    provide { Compression } {
+        let buf = std.bytes.Bytes.zeroed(100)
+        for i in 0..100u64 { assert cache(buf.view_of()[0..i]).skipped }
+        let data = std.bytes.Bytes.new()
+        data.push_u64_le(0xfcfb6d1ba7725c30u64)
+        data.push_u32_le(5)
+        data.push_u32_le(0xffffffffu32)
+        data.resize(48, 0)
+        data.push_u64_le(0xf4fa6f45970d41d8u64)
+        data.resize(72, 0)
+        assert cache(data).skipped
+    }
+}
+
+test "pixel evidence requires a specific origin, response and size" {
+    provide { Compression } {
+        let key = "1/0/https://s-cdn.anthropic.com/images/1.gif?bk=demo"
+        let ok = "HTTP/1.1 200 OK content-type:image/gif"
+        let gif = std.bytes.Bytes.new()
+        gif.push_str("GIF89a")
+        gif.push_u16_le(1)
+        gif.push_u16_le(1)
+        assert classify(key, gif, ok).pixel
+        assert !classify("1/0/https://example.org/?url=$key", gif, ok).pixel
+        assert !classify("1/0/https://s-cdn.anthropic.com.example.org/images/1.gif?bk=a", gif, ok).pixel
+        assert !classify(key, gif, "HTTP/1.1 403 image/gif").pixel
+        assert !classify(key, "invalid", ok).pixel
+    }
+}
+
