@@ -1,5 +1,13 @@
 # Claude Privacy Watch
 
+Did a Claude Desktop update change what’s installed, or are you seeing an older cached script? Privacy Watch checks both on your computer and alerts you when it finds new matching code.
+
+[Download the latest release](https://github.com/welcomematt78-code/claude-privacy-watch/releases/latest) · [Read the Windows guide](windows/README.md) · [Read the Mac guide](dashboard/README.md)
+
+![Privacy Watch on macOS showing historical Summit traces, one cached fingerprinting match and no installed matches](docs/dashboard-demo.png)
+
+*Mac dashboard with fictional scan data. The Windows preview has its own desktop layout.*
+
 ## Desktop apps · 1.5.0 (build 150)
 
 | Platform | Download | Help |
@@ -10,6 +18,10 @@
 Check the [release notes and SHA-256 checksums](https://github.com/welcomematt78-code/claude-privacy-watch/releases/tag/v1.5.0). Windows is unsigned and cross-compiled. The Windows scanner passed tests, but Windows desktop integration has not been tested on a PC. The Mac application is ad hoc signed and not notarized.
 
 Both dashboards separate installed code from cached evidence, check for possible fingerprinting even if component names change and monitor a Sift host rule. A match cannot establish execution or transmission. Select a check to inspect its evidence, compare 7 or 14 days of cache changes and filter scan history. Each edition uses its platform’s own desktop controls and visual design.
+
+### Help test the Windows preview
+
+After opening Claude Desktop, choose **Scan now**. Does Privacy Watch find the installed app and all three local folders? [Share a Windows or Mac test result](https://github.com/welcomematt78-code/claude-privacy-watch/issues/new?template=feedback.yml) with the versions and status labels only. Please keep personal data and cache files private.
 
 ## Standalone command-line utility
 

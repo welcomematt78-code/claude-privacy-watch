@@ -1,0 +1,23 @@
+name: Desktop scan report
+description: Share a test result or a specific suggestion.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This report will be public.** Leave out account details, file paths, cache files and conversations.
+  - type: input
+    id: environment
+    attributes:
+      label: Test environment
+      description: Which platform, Claude Desktop version and Privacy Watch build did you test?
+  - type: textarea
+    id: experience
+    attributes:
+      label: What did you try?
+      description: Did both installed archives and all three cache folders appear? Which status label needs clarification?
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What one change would help you most?
