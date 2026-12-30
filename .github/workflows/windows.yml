@@ -1,0 +1,48 @@
+name: Windows validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Windows x64 scanner and dashboard
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Test scanner, compressed caches, history, alerts and rule logic
+        run: dotnet run --project windows/tests -c Release
+      - name: Build the standalone app
+        run: dotnet publish windows/PrivacyWatch.csproj -c Release -o "$env:RUNNER_TEMP/built"
+      - name: Exercise the rebuilt dashboard on Windows
+        run: ./windows/Test-Release.ps1 -Executable "$env:RUNNER_TEMP/built/PrivacyWatch.exe"
+      - name: Verify and test the actual 1.5.0 preview download
+        run: |
+          [xml]$project = Get-Content -Raw windows/PrivacyWatch.csproj
+          if ($project.Project.PropertyGroup.FileVersion -ne '1.5.0.150') {
+            Write-Output 'This release check only applies to build 150.'
+            exit 0
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'preview.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'preview'
+          Invoke-WebRequest -Uri 'https://github.com/welcomematt78-code/claude-privacy-watch/releases/download/v1.5.0/Claude-Privacy-Watch-1.5.0-Windows-x64-preview.zip' -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne 'e1b2adefb0b758bfc4f18bbc2ebc756409f5e02947ac021d0a071f1337cfe97f') {
+            throw 'Unexpected release checksum'
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest
+          ./windows/Test-Release.ps1 -Executable "$dest/PrivacyWatch.exe"
