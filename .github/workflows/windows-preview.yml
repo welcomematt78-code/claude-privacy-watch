@@ -1,0 +1,60 @@
+name: Windows 1.5.0 preview integration
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify build 150 and exercise all five dashboard views
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'release.zip'
+          Invoke-WebRequest -Uri 'https://github.com/welcomematt78-code/claude-privacy-watch/releases/download/v1.5.0/Claude-Privacy-Watch-1.5.0-Windows-x64-preview.zip' -OutFile $zip
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne 'e1b2adefb0b758bfc4f18bbc2ebc756409f5e02947ac021d0a071f1337cfe97f') { throw 'Release checksum mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath "$env:RUNNER_TEMP/app"
+          ./windows/Test-Release.ps1 -Executable "$env:RUNNER_TEMP/app/PrivacyWatch.exe"
+      - name: Verify tray startup, package discovery, saved history and new script detection
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires disposable GitHub-hosted runner' }
+          $resources = "$env:LOCALAPPDATA/AnthropicClaude/app-1.0.0/resources"
+          $data = "$env:APPDATA/Claude"
+          $state = "$env:LOCALAPPDATA/ClaudePrivacyWatch/history.json"
+          if ((Test-Path $data) -or (Test-Path $state) -or (Test-Path $resources)) { throw 'Expected fresh test account' }
+          foreach ($p in @($resources, "$data/Cache/Cache_Data", "$data/Shared Dictionary/cache", "$data/Local Storage/leveldb")) {
+            New-Item -ItemType Directory -Path $p -Force | Out-Null
+          }
+          Copy-Item "$env:SystemRoot/System32/where.exe" "$resources/../Claude.exe"
+          Set-Content "$resources/app.asar" 'plain test data'
+          Set-Content "$resources/ion-dist.asar" 'plain test data'
+          Set-Content "$data/Shared Dictionary/cache/fixture_0" 'deviceMemory getImageData sendBeacon'
+          function Read-TestScan([int]$count) {
+            $app = Start-Process -FilePath "$env:RUNNER_TEMP/app/PrivacyWatch.exe" -ArgumentList '--tray' -PassThru
+            try {
+              for ($i=0; $i -lt 60; $i++) {
+                Start-Sleep -Seconds 1
+                if ($app.HasExited) { throw "Unexpected exit: $($app.ExitCode)" }
+                if (Test-Path $state) {
+                  $stored = Get-Content -Raw $state | ConvertFrom-Json
+                  if ($stored.History.Count -ge $count) { return $stored.History[0] }
+                }
+              }
+              throw 'No saved scan'
+            } finally {
+              if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            }
+          }
+          $a = Read-TestScan 1
+          if (!$a.Available -or $a.Missing -ne 0 -or $a.Patterns -ne 1 -or $a.New -ne 0 -or $a.Installed) { throw 'Baseline incorrect' }
+          Set-Content "$resources/app.asar" 'glisteningSummit'
+          Set-Content "$data/Shared Dictionary/cache/second_0" 'glistening_summit'
+          $b = Read-TestScan 2
+          if (!$b.Installed -or $b.New -ne 1 -or $b.Code -ne 1) { throw 'Changed files not detected' }
+          $c = Read-TestScan 3
+          if ($c.New -ne 0 -or !$c.Installed) { throw 'Restart deduplication failed' }
+          Write-Output 'PASS tray startup, package and cache discovery, persisted baseline, new script and deduplication'
