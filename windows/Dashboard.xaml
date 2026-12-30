@@ -1,0 +1,50 @@
+<Window x:Class="PrivacyWatch.Dashboard" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="Claude Privacy Watch" Width="1180" Height="820" MinWidth="860" MinHeight="540" WindowStartupLocation="CenterScreen"
+ FontFamily="Segoe UI" FontSize="14" Background="#F3F6FB" Foreground="#152843" UseLayoutRounding="True">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#174CC2"/><Setter Property="Padding" Value="15,9"/><Setter Property="BorderBrush" Value="#D8E1EF"/><Setter Property="BorderThickness" Value="1"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="outer" BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{TemplateBinding BorderBrush}" CornerRadius="7" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+      <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" RecognizesAccessKey="True"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="outer" Property="BorderBrush" Value="#448BFC"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="outer" Property="BorderBrush" Value="#10BEEA"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="outer" Property="Opacity" Value=".72"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="outer" Property="Opacity" Value=".55"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Grid>
+  <Grid.ColumnDefinitions><ColumnDefinition Width="202"/><ColumnDefinition/></Grid.ColumnDefinitions>
+  <DockPanel Background="#101E35" LastChildFill="False">
+   <StackPanel DockPanel.Dock="Top" Margin="14,28,14,0">
+    <StackPanel Orientation="Horizontal" Margin="5,0,0,34">
+     <Image x:Name="Mark" Width="35" Height="38" Margin="0,0,10,0"/>
+     <StackPanel><TextBlock Text="Privacy Watch" FontSize="17" Foreground="White" FontWeight="SemiBold"/><TextBlock Text="Claude Desktop" Foreground="#AEBFDA" FontSize="12"/></StackPanel>
+    </StackPanel>
+    <StackPanel x:Name="Navigation"/>
+   </StackPanel>
+   <StackPanel DockPanel.Dock="Bottom" Margin="19,0,19,20">
+    <TextBlock x:Name="Mode" FontWeight="SemiBold" Foreground="#74E1DF"/>
+    <TextBlock x:Name="Counter" Margin="0,5,0,15" Foreground="#C1CFE3" FontSize="12"/>
+    <Button x:Name="PauseButton" Background="#223B60" BorderBrush="#395172" Foreground="White" HorizontalContentAlignment="Center"/>
+    <TextBlock Margin="0,21,0,0" Text="Windows   /   v1.5.0" Foreground="#B1C2DC" FontSize="12"/>
+   </StackPanel>
+  </DockPanel>
+  <Grid Grid.Column="1" Margin="27,20,27,14">
+   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+   <DockPanel Margin="0,0,0,16">
+    <Button DockPanel.Dock="Right" x:Name="Refresh" Background="#1552D1" BorderBrush="#1552D1" Foreground="White" Content="Scan now" ToolTip="Ctrl+R" />
+    <TextBlock x:Name="Last" DockPanel.Dock="Right" Margin="12,0,18,0" VerticalAlignment="Center" Foreground="#53667F" FontSize="13"/>
+    <TextBlock x:Name="TitleText" FontSize="28" FontWeight="SemiBold"/>
+   </DockPanel>
+   <TextBlock Grid.Row="1" x:Name="Warning" Foreground="#994408" TextWrapping="Wrap"/>
+   <ScrollViewer x:Name="Scroller" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
+    <StackPanel x:Name="ContentArea" Margin="0,0,6,0"/>
+   </ScrollViewer>
+  </Grid>
+ </Grid>
+</Window>

@@ -1,0 +1,4 @@
+dashboard/build/
+**/bin/
+**/obj/
+.DS_Store

@@ -163,7 +163,7 @@ struct Dashboard:View {
                 Label(m.alertMode,systemImage:"bell").font(.system(size:12))
             }.buttonStyle(Press()).help("Open notification settings").padding(.vertical,12).padding(.leading,8)
             Divider()
-            Text("Local only   ·   v1.4.0").font(.system(size:11,weight:.medium)).padding(.leading,9).padding(.top,10)
+            Text("Local only   ·   v1.5.0").font(.system(size:11,weight:.medium)).padding(.leading,9).padding(.top,10)
         }.frame(width:173).padding(.horizontal,14).padding(.top,46).padding(.bottom,21).foregroundStyle(slate).background(.white)
     }
     var overview:some View {
