@@ -1,228 +1,346 @@
 import SwiftUI
 import AppKit
 
-private let ink = Color(red:0.068,green:0.16,blue:0.22)
-private let ocean = Color(red:0.025,green:0.46,blue:0.41)
-private let mint = Color(red:0.4,green:0.93,blue:0.78)
-private let violet = Color(red:0.39,green:0.32,blue:0.77)
-private let slate = Color(red:0.32,green:0.39,blue:0.45)
-private let amber = Color(red:0.63,green:0.33,blue:0.02)
-private let titles = ["Overview","Scan history","How it works"]
-private let symbols = ["square.grid.2x2.fill","clock.arrow.circlepath","info.circle"]
-
-private func stamp(_ ns:Int64) -> String {
-    if ns == 0 { return "None found" }
-    return Date(timeIntervalSince1970:Double(ns)/1e9).formatted(.dateTime.month(.abbreviated).day().hour().minute())
+private func rgb(_ h:Int) -> Color {
+    Color(red:Double(h>>16)/255,green:Double((h>>8)&255)/255,blue:Double(h&255)/255)
+}
+private let ink = rgb(0x142F35), slate = rgb(0x53696F), ocean = rgb(0x006C5D)
+private let violet = rgb(0x6555B5), blue = rgb(0x3262A5), amber = rgb(0xA0510C)
+private let page = rgb(0xF5F8F8), line = rgb(0xDFE7E7), mint = rgb(0x83F3CC)
+private let titles = ["Overview","Findings","Scan history","Field guide"]
+private let symbols = ["square.grid.2x2","scope","clock.arrow.circlepath","book"]
+private let checks = ["Sift DNS","Glistening Summit","Fingerprinting"]
+private let glyphs = ["shield.lefthalf.filled","mountain.2","touchid"]
+private let colors = [ocean,violet,blue]
+private func stamp(_ ns:Int64)->String {
+    ns == 0 ? "None found" : Date(timeIntervalSince1970:Double(ns)/1e9).formatted(date:.abbreviated,time:.shortened)
 }
 
 private extension View {
-    func panel() -> some View {
-        self.padding(20).frame(maxWidth:.infinity,alignment:.leading)
-            .background(.white, in:RoundedRectangle(cornerRadius:17))
-            .overlay(RoundedRectangle(cornerRadius:17).stroke(ink.opacity(0.08)))
-            .shadow(color:ink.opacity(0.035),radius:5,y:2)
+    func panel(_ inset:CGFloat = 20) -> some View {
+        padding(inset).frame(maxWidth:.infinity,alignment:.leading)
+            .background(.white,in:RoundedRectangle(cornerRadius:16))
+            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(line))
+            .shadow(color:ink.opacity(0.025),radius:4,y:2)
     }
 }
-
-struct Dashboard: View {
-    @ObservedObject var m: Monitor
-    var body: some View {
+private struct Press:ButtonStyle {
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label.contentShape(Rectangle()).opacity(configuration.isPressed ? 0.64 : 1)
+    }
+}
+private struct Ridge:View {
+    var body:some View {
+        Canvas { ctx,size in
+            let w=size.width,h=size.height
+            for i in 0..<86 {
+                let x = CGFloat((i*317)%899)/900, y = CGFloat((i*79)%149)/150
+                ctx.fill(Path(ellipseIn:CGRect(x:x*w,y:y*h,width:1.5,height:1.5)),with:.color(mint.opacity(0.3)))
+            }
+            for i in 0...48 {
+                let k = Double(i)/48
+                var path = Path()
+                for j in 0...210 {
+                    let x=Double(j)/210
+                    let peak = exp(-pow((x-0.675-0.19*k)/0.166,2))
+                    let wave = sin(x*11+k*5)*0.09 + cos(x*19-k*4)*0.041
+                    let y=0.59 + 0.74*k - peak*(0.43-0.23*k) + wave
+                    let p=CGPoint(x:x*w,y:y*h)
+                    if j==0 { path.move(to:p) } else { path.addLine(to:p) }
+                }
+                ctx.stroke(path,with:.color(mint.opacity(0.68-0.44*k)),lineWidth:0.85)
+            }
+            let p=CGPoint(x:w*0.664,y:h*0.281)
+            for r:CGFloat in [24,13,5] {
+                let circle=Path(ellipseIn:CGRect(x:p.x-r,y:p.y-r,width:r*2,height:r*2))
+                ctx.fill(circle,with:.color(mint.opacity(r==5 ? 1:0.10)))
+                ctx.stroke(circle,with:.color(mint.opacity(0.38)),lineWidth:1)
+            }
+        }.mask(LinearGradient(colors:[.clear,.white,.white],startPoint:.leading,endPoint:.trailing)).accessibilityHidden(true)
+    }
+}
+struct Dashboard:View {
+    @ObservedObject var m:Monitor
+    @State private var focus=0
+    @State private var filter=0
+    @State private var selected:Date?
+    @State private var copied=false
+    @State private var hovered:Int?
+    private var t:Totals? { m.current?.totals }
+    private var installed:Bool { m.package.pattern || m.summitState == .current }
+    private var newCount:Int { m.history.first?.newScripts ?? 0 }
+    private var status:String {
+        if m.paused { return "Monitoring paused" }
+        if m.issue != nil { return "Scan needs attention" }
+        if installed { return "Review installed code" }
+        if m.current == nil { return "Checking this Mac…" }
+        if m.package.markers == nil { return "App check unavailable" }
+        if newCount>0 { return "New cached matches" }
+        if m.protection != .verified { return "Review Sift DNS" }
+        if t?.missing != 0 { return "Partial scan" }
+        return "No installed matches"
+    }
+    private var explanation:String {
+        if m.paused { return "Resume scans to check for changes." }
+        if let issue=m.issue { return issue }
+        if installed { return "A code match needs review. Execution is unconfirmed." }
+        if m.current == nil { return "Reading the installed app and local cache." }
+        if m.package.markers == nil { return "Check that Claude is in Applications." }
+        if newCount>0 { return "The latest scan found \(newCount) new matching scripts." }
+        if m.protection != .verified { return "The local resolver check returned “\(m.protection.rawValue)”." }
+        if t?.missing != 0 { return "Some Claude folders could not be checked." }
+        return m.summitState == .historical || (t?.patterns ?? 0)>0 ? "Only local cache or storage traces were found." : "No known indicators in the files checked."
+    }
+    var body:some View {
         HStack(spacing:0) {
             sidebar
-            VStack(alignment:.leading,spacing:20) {
-                HStack {
-                    VStack(alignment:.leading,spacing:4) {
-                        Text(m.tab == 0 ? "Privacy overview" : titles[m.tab]).font(.system(size:28,weight:.bold))
-                        Text(m.current.map { "Last scan  " + $0.date.formatted(date:.abbreviated,time:.standard) } ?? "Waiting for an initial scan")
-                            .foregroundStyle(slate).monospacedDigit()
-                    }
+            Rectangle().fill(line).frame(width:1)
+            VStack(spacing:18) {
+                HStack(spacing:14) {
+                    Text(titles[m.tab]).font(.system(size:27,weight:.bold)).tracking(-0.6)
                     Spacer()
-                    Button { m.scan() } label:{
-                        Label(m.busy ? "Scanning…" : "Scan now",systemImage:"arrow.clockwise")
-                            .font(.system(size:13,weight:.semibold)).padding(.horizontal,16).frame(height:36)
-                            .background(ocean,in:Capsule()).foregroundStyle(.white)
-                    }.buttonStyle(.plain).keyboardShortcut("r").disabled(m.busy || m.paused).opacity(m.busy || m.paused ? 0.55:1)
+                    Text(m.current.map {"Last scan  " + $0.date.formatted(date:.omitted,time:.standard)} ?? "Waiting for scan")
+                        .monospacedDigit().foregroundStyle(slate).font(.system(size:12))
+                    Button { if m.paused { m.toggle() } else { m.scan() } } label:{
+                        Label(m.paused ? "Resume" : m.busy ? "Scanning…" : "Scan now",systemImage:m.paused ? "play.fill":"arrow.clockwise")
+                            .fontWeight(.semibold).padding(.horizontal,16).frame(height:36).foregroundStyle(.white)
+                            .background(ocean,in:RoundedRectangle(cornerRadius:10))
+                    }.buttonStyle(Press()).disabled(m.busy).keyboardShortcut("r")
                 }
-                if let issue = m.issue {
-                    Label(issue,systemImage:"exclamationmark.triangle.fill").foregroundStyle(amber).fixedSize(horizontal:false,vertical:true)
-                }
-                switch m.tab {
-                case 1: history
-                case 2: guide
-                default:
+                if m.tab != 0,let issue=m.issue { Label(issue,systemImage:"exclamationmark.triangle").foregroundStyle(amber) }
+                if m.tab == 2 { history }
+                else {
                     ScrollView {
-                        VStack(spacing:16) {
-                            summitPanel
-                            verification
-                            if let t = m.current?.totals {
-                                HStack(spacing:16) {
-                                    finding("Sift","waveform.path.ecg",ocean,t.pixels,"cached pixel responses",t.latest,
-                                            "Scripts or loaders",t.scripts,nil,0)
-                                    finding("Glistening Summit","mountain.2.fill",violet,t.summit,"cached files with references",t.latest_sum,
-                                            "Reporting code",t.reports,"Schedule traces",t.schedules)
-                                }
-                                Activity(t:t).panel()
-                                HStack {
-                                    Label("\(t.count.formatted()) files reviewed",systemImage:"doc.text.magnifyingglass")
-                                    Spacer()
-                                    Text("\(t.skipped) skipped  •  \(t.missing) of 3 folders unavailable")
-                                        .foregroundStyle(t.missing > 0 || t.skipped > 0 ? amber : slate)
-                                    Button { m.tab = 2 } label:{Image(systemName:"info.circle")}.buttonStyle(.plain).help("About coverage")
-                                }.font(.system(size:12)).foregroundStyle(slate).padding(.horizontal,4)
-                            } else if m.busy {
-                                ProgressView("Reading local Claude files…").padding(.top,80)
-                            }
+                        Group {
+                            if m.tab==0 { overview }
+                            else if m.tab==1 { findings }
+                            else { guide }
                         }.padding(2)
-                    }
+                    }.id(m.tab).scrollIndicators(.automatic)
                 }
-            }.padding(.horizontal,28).padding(.top,36).padding(.bottom,20)
-            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-            .foregroundStyle(ink).background(Color(red:0.955,green:0.968,blue:0.977))
-        }.ignoresSafeArea().font(.system(size:13)).environment(\.colorScheme,.light)
+            }.padding(.horizontal,26).padding(.top,36).padding(.bottom,18)
+            .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top).background(page)
+        }.ignoresSafeArea().foregroundStyle(ink).font(.system(size:13)).tint(ocean).environment(\.colorScheme,.light)
     }
-    var summitPanel: some View {
-        let state = m.summitState
-        let color: Color = state == .current ? .red : state == .absent ? ocean : amber
-        return VStack(alignment:.leading,spacing:9) {
-            HStack {
-                Label("Glistening Summit",systemImage:"mountain.2.fill").font(.headline)
-                Text(state.rawValue).fontWeight(.semibold).foregroundStyle(color)
-                    .padding(.horizontal,10).padding(.vertical,4).background(color.opacity(0.1),in:Capsule())
-                Spacer()
-                Label(m.alertMode,systemImage:"bell").font(.caption).foregroundStyle(slate)
+    var sidebar:some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack(spacing:9) {
+                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:40,height:40)
+                VStack(alignment:.leading,spacing:1) {
+                    Text("Privacy Watch").font(.system(size:16,weight:.bold))
+                    Text("Claude Desktop").font(.system(size:12)).foregroundStyle(slate)
+                }
+            }.padding(.leading,3).padding(.bottom,31)
+            ForEach(0..<4,id:\.self) { i in
+                Button { m.tab=i } label:{
+                    HStack(spacing:12) {
+                        Image(systemName:symbols[i]).font(.system(size:16)).frame(width:19)
+                        Text(titles[i]).fontWeight(m.tab==i ? .semibold:.medium)
+                        Spacer()
+                        if i==1 && installed { Image(systemName:"exclamationmark.circle.fill").foregroundStyle(amber) }
+                    }.padding(.horizontal,13).frame(height:40)
+                    .foregroundStyle(m.tab==i ? ocean:slate)
+                    .background(m.tab==i ? rgb(0xDCF2EB):hovered==i ? page:.clear,in:RoundedRectangle(cornerRadius:10))
+                }.buttonStyle(Press()).onHover { hovered=$0 ? i:nil }
             }
-            Text("Claude " + m.package.version + "  ·  " + summary(state))
-                .foregroundStyle(slate).fixedSize(horizontal:false,vertical:true)
+            Spacer()
+            VStack(alignment:.leading,spacing:10) {
+                HStack {
+                    Circle().fill(m.paused || m.issue != nil ? amber:ocean).frame(width:8,height:8)
+                    Text(m.status).fontWeight(.semibold)
+                    Spacer()
+                    Button { m.toggle() } label:{
+                        Image(systemName:m.paused ? "play.fill":"pause.fill").frame(width:26,height:26).background(.white,in:Circle())
+                    }.buttonStyle(Press()).help(m.paused ? "Resume scans":"Pause scans").accessibilityLabel(m.paused ? "Resume scans":"Pause scans")
+                }
+                TimelineView(.periodic(from:.now,by:1)) { clock in
+                    let left=max(0,Int(ceil(m.next.timeIntervalSince(clock.date))))
+                    ProgressView(value:m.paused || m.busy ? 0 : Double(max(0,60-left)),total:60).progressViewStyle(.linear)
+                    Text(m.paused ? "Automatic scans off" : m.busy ? "Checking this Mac…" : "Next scan in \(left)s").monospacedDigit().foregroundStyle(slate).font(.system(size:12))
+                }
+            }.padding(13).background(page,in:RoundedRectangle(cornerRadius:13))
+            Button { NSWorkspace.shared.open(URL(string:"x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) } label:{
+                Label(m.alertMode,systemImage:"bell").font(.system(size:12))
+            }.buttonStyle(Press()).help("Open notification settings").padding(.vertical,12).padding(.leading,8)
             Divider()
-            HStack {
-                Label("Possible fingerprinting",systemImage:"fingerprint").font(.headline)
-                Spacer()
-                Text(m.package.markers == nil ? "App unavailable" : m.package.pattern ? "Installed match" : "No installed match")
-                    .foregroundStyle(m.package.markers == nil || m.package.pattern ? amber : ocean)
-                Text("·  Cached files  " + (m.current.map { String($0.totals.patterns) } ?? "—"))
-            }
-            Text("Nearby graphics, audio, device or reporting calls can have legitimate uses. A match does not show that code ran.")
-                .font(.caption).foregroundStyle(slate).fixedSize(horizontal:false,vertical:true)
-            if let event = m.history.first(where:{ ($0.newScripts ?? 0) > 0 }) {
-                Text("Last new cache matches  ·  \(event.newScripts ?? 0)  ·  " + event.date.formatted()).foregroundStyle(amber)
-            }
-        }.panel()
+            Text("Local only   ·   v1.4.0").font(.system(size:11,weight:.medium)).padding(.leading,9).padding(.top,10)
+        }.frame(width:173).padding(.horizontal,14).padding(.top,46).padding(.bottom,21).foregroundStyle(slate).background(.white)
     }
-    func summary(_ state:SummitState) -> String {
-        switch state {
-        case .current: return "Installed code contains " + (m.package.markers ?? []).joined(separator:", ") + ". Execution is unconfirmed."
-        case .historical: return "Traces in local storage or cache only. No known markers in the installed app."
-        case .absent: return "No known markers in the installed app or local cache."
-        case .incomplete: return "No known markers in the installed app. Cache coverage is incomplete."
-        case .unknown: return "Waiting for both installed archives. Check /Applications/Claude.app if this persists."
+    var overview:some View {
+        VStack(spacing:16) {
+            VStack(alignment:.leading,spacing:10) {
+                HStack(spacing:7) {
+                    Image(systemName:"desktopcomputer")
+                    Text("CLAUDE  " + m.package.version.uppercased()).tracking(1.2)
+                }.font(.system(size:11,weight:.semibold)).foregroundStyle(mint)
+                Text(status).font(.system(size:30,weight:.semibold)).tracking(-0.6).minimumScaleFactor(0.8).lineLimit(1)
+                Text(explanation).foregroundStyle(.white.opacity(0.86)).fixedSize(horizontal:false,vertical:true)
+            }.foregroundStyle(.white).padding(.leading,26).padding(.vertical,21).padding(.trailing,280)
+            .frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:144)
+            .background(alignment:.trailing){ Ridge().containerRelativeFrame(.horizontal) { width,_ in width*0.53 } }
+            .background(LinearGradient(colors:[rgb(0x0B3037),rgb(0x0D534F),rgb(0x075E56)],startPoint:.leading,endPoint:.trailing))
+            .clipShape(RoundedRectangle(cornerRadius:18))
+            HStack(spacing:14) {
+                ForEach(0..<3,id:\.self) { i in
+                    Button { focus=i; m.tab=1 } label:{
+                        VStack(alignment:.leading,spacing:11) {
+                            HStack(spacing:9) {
+                                Image(systemName:glyphs[i]).font(.system(size:16,weight:.medium)).foregroundStyle(colors[i]).frame(width:31,height:31).background(colors[i].opacity(0.09),in:RoundedRectangle(cornerRadius:9))
+                                Text(checks[i]).fontWeight(.semibold).lineLimit(1).minimumScaleFactor(0.83)
+                                Spacer(minLength:1)
+                                Image(systemName:"chevron.right").font(.caption).foregroundStyle(slate)
+                            }
+                            Text(value(i)).font(.system(size:21,weight:.semibold)).minimumScaleFactor(0.75).lineLimit(1).foregroundStyle(accent(i))
+                            Text(caption(i)).foregroundStyle(slate).font(.system(size:12)).lineLimit(1).minimumScaleFactor(0.8)
+                        }.panel(16).overlay(RoundedRectangle(cornerRadius:16).strokeBorder(hovered==10+i ? colors[i]:.clear))
+                    }.buttonStyle(Press()).onHover { hovered=$0 ? i+10:nil }.help("Inspect "+checks[i])
+                }
+            }
+            if let t {
+                HStack(alignment:.top,spacing:14) {
+                    Activity(t:t).frame(maxWidth:.infinity).frame(height:207).panel(18)
+                    VStack(alignment:.leading,spacing:13) {
+                        Text("Scan coverage").font(.system(size:16,weight:.semibold))
+                        Text(t.count.formatted()).font(.system(size:29,weight:.semibold,design:.rounded))
+                        Text("files reviewed").foregroundStyle(slate).padding(.top,-10)
+                        Divider()
+                        pair("Skipped",String(t.skipped))
+                        pair("Folders available","\(3-t.missing) of 3")
+                        Spacer(minLength:0)
+                        Button("About coverage  →"){ m.tab=3 }.buttonStyle(Press()).foregroundStyle(ocean).fontWeight(.medium)
+                    }.frame(width:188,height:207).padding(18).background(.white,in:RoundedRectangle(cornerRadius:16)).overlay(RoundedRectangle(cornerRadius:16).strokeBorder(line))
+                }
+                let recent = m.history.filter { Calendar.current.isDateInToday($0.date) }
+                let count = recent.reduce(0){ $0 + ($1.newScripts ?? 0) }
+                Button { filter=0; selected=nil; m.tab=2 } label:{
+                    HStack(spacing:14) {
+                        Image(systemName:"clock.arrow.circlepath").font(.system(size:18)).foregroundStyle(ocean)
+                        VStack(alignment:.leading,spacing:5) {
+                            Text("Today’s scan history").fontWeight(.semibold)
+                            Text("\(recent.count) saved scan" + (recent.count==1 ? "":"s") + "   ·   \(count) new script match" + (count==1 ? "":"es")).foregroundStyle(slate).font(.system(size:12))
+                        }
+                        Spacer()
+                        Text("View history  →").foregroundStyle(ocean).fontWeight(.medium)
+                    }.panel(17)
+                }.buttonStyle(Press())
+            } else if m.busy { ProgressView("Reading local files…").padding(24) }
         }
     }
-    var sidebar: some View {
-        VStack(alignment:.leading,spacing:6) {
-            HStack(spacing:10) {
-                Image(systemName:"shield.lefthalf.filled").font(.system(size:32,weight:.medium)).foregroundStyle(mint)
-                VStack(alignment:.leading,spacing:1) {
-                    Text("CLAUDE").font(.system(size:10,weight:.bold)).tracking(2).foregroundStyle(mint)
-                    Text("Privacy Watch").font(.system(size:17,weight:.bold))
-                }
-            }.padding(.bottom,30).padding(.leading,5)
-            ForEach(0..<3,id:\.self) { i in
-                Button { m.tab = i } label:{
-                    HStack(spacing:11) {
-                        Image(systemName:symbols[i]).frame(width:19)
-                        Text(titles[i]).fontWeight(.medium)
-                        Spacer()
-                    }.padding(.horizontal,13).frame(height:41)
-                    .foregroundStyle(m.tab == i ? mint : .white.opacity(0.84))
-                    .background(m.tab == i ? mint.opacity(0.12) : Color.clear,in:RoundedRectangle(cornerRadius:10))
-                    .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-            }
-            Spacer()
-            VStack(alignment:.leading,spacing:9) {
+    func value(_ i:Int)->String {
+        if i==0 { return t == nil ? "Waiting" : m.protection == .verified ? "Block verified":m.protection.rawValue }
+        if m.package.markers == nil { return "Unavailable" }
+        if i==1 { return m.summitState.rawValue }
+        if m.package.pattern { return "Installed match" }
+        guard let t else { return "Checking…" }
+        return t.patterns>0 ? "Cache only" : "No match"
+    }
+    func accent(_ i:Int)->Color {
+        if i==0 { return m.protection == .verified ? ocean:amber }
+        if m.package.markers == nil || (i==1 ? m.summitState == .current : m.package.pattern) { return amber }
+        return colors[i]
+    }
+    func caption(_ i:Int)->String {
+        guard let t else { return "Awaiting scan" }
+        if i==0 { return "\(t.pixels) cached pixel responses" }
+        if i==1 { return "\(t.summit) cached code files" }
+        return "\(t.patterns) cached " + (t.patterns==1 ? "file":"files") + " with possible probes"
+    }
+    func pair(_ name:String,_ value:String)->some View {
+        HStack { Text(name).foregroundStyle(slate); Spacer(); Text(value).fontWeight(.medium).monospacedDigit().textSelection(.enabled) }
+    }
+    var findings:some View {
+        VStack(alignment:.leading,spacing:16) {
+            Picker("Check",selection:$focus) {
+                ForEach(0..<3,id:\.self){ Text(checks[$0]).tag($0) }
+            }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            VStack(alignment:.leading,spacing:18) {
                 HStack {
-                    Circle().fill(m.paused || m.issue != nil ? .orange:mint).frame(width:8,height:8)
-                    Text(m.status).font(.system(size:14,weight:.semibold))
+                    Image(systemName:glyphs[focus]).foregroundStyle(colors[focus])
+                    Text(checks[focus]).font(.title2.bold())
+                    Spacer()
+                    Text(value(focus)).font(.headline).foregroundStyle(accent(focus))
                 }
-                TimelineView(.periodic(from:.now,by:1)) { time in
-                    Text(m.paused ? "Automatic checks off" : m.busy ? "Checking this Mac…" : "Next scan in \(max(0,Int(ceil(m.next.timeIntervalSince(time.date)))))s")
-                        .foregroundStyle(.white.opacity(0.74)).monospacedDigit().font(.system(size:12))
-                }
-                Button { m.toggle() } label:{
-                    Label(m.paused ? "Resume scans" : "Pause scans",systemImage:m.paused ? "play.fill":"pause.fill")
-                        .font(.system(size:12,weight:.medium)).padding(.vertical,8).frame(maxWidth:.infinity)
-                        .background(.white.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
-                }.buttonStyle(.plain).padding(.top,4)
-            }.padding(15).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
-            Label("Local only  •  v1.3.0",systemImage:"lock.fill").font(.system(size:11)).foregroundStyle(.white.opacity(0.7)).padding([.top,.leading],10)
-        }.padding(.horizontal,14).padding(.top,53).padding(.bottom,24).frame(width:200)
-        .foregroundStyle(.white).background(LinearGradient(colors:[ink,Color(red:0.04,green:0.12,blue:0.18)],startPoint:.top,endPoint:.bottom))
+                Divider()
+                if let t {
+                    if focus==0 {
+                        pair("Domain","s-cdn.anthropic.com")
+                        pair("System resolver",m.protection.rawValue)
+                        pair("Cached pixel responses",String(t.pixels))
+                        pair("Last pixel file change",stamp(t.latest))
+                        pair("Scripts or loaders",String(t.scripts))
+                        pair("Last script change",stamp(t.latest_script))
+                    } else {
+                        pair("Claude version",m.package.version)
+                        if focus==1 {
+                            pair("Installed markers",m.package.markers.map { $0.isEmpty ? "None found":$0.joined(separator:", ") } ?? "Unavailable")
+                            pair("Cached code files",String(t.summit))
+                            pair("Files with reporting markers",String(t.reports))
+                            pair("Schedule traces",String(t.schedules))
+                            pair("Latest cache change",stamp(t.latest_sum))
+                        } else {
+                            pair("Installed pattern",m.package.markers == nil ? "Unavailable":m.package.pattern ? "Detected":"None found")
+                            pair("Cached files with possible probes",String(t.patterns))
+                            pair("New scripts across all checks",String(newCount))
+                            let last=m.history.first { ($0.newScripts ?? 0)>0 }
+                            pair("Last new script match",last?.date.formatted() ?? "None in saved history")
+                        }
+                    }
+                } else { Text("Waiting for a completed scan.") }
+            }.panel()
+            VStack(alignment:.leading,spacing:14) {
+                note("How to read this result",[
+                    "A verified DNS block means the Mac resolved this host only to the expected sink addresses. Cached pixels can predate the rule. Counts cannot tell you how many connections were blocked.",
+                    "Historical means the installed archives have no known markers and local traces remain. A detected name in installed code warrants review. Neither result proves execution.",
+                    "Nearby graphics, audio, device and reporting operations can indicate fingerprinting. Legitimate graphics code can also match. A cached file may be old, and its presence cannot confirm a transmission."
+                ][focus])
+                Button("Review scan history  →"){filter=0;m.tab=2}.buttonStyle(Press()).foregroundStyle(ocean)
+            }.panel()
+        }
     }
-    var verification: some View {
-        let ok = m.protection == .verified
-        let accent = m.current == nil || m.paused || m.issue != nil ? slate : ok ? ocean : amber
-        return HStack(spacing:14) {
-            Image(systemName:m.current == nil ? "shield" : ok ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
-                .font(.system(size:29)).foregroundStyle(accent)
-            VStack(alignment:.leading,spacing:4) {
-                Text(m.current == nil ? "Checking the Sift host" : "Sift  ·  " + m.protection.rawValue)
-                    .font(.system(size:17,weight:.semibold)).foregroundStyle(accent)
-                Text("s-cdn.anthropic.com" + (ok ? "   →   0.0.0.0  /  ::" : "")).font(.system(size:12,design:.monospaced))
-            }
-            Spacer()
-            Text(m.paused || m.issue != nil ? "Last result" : "System resolver").fontWeight(.medium).foregroundStyle(slate)
-        }.padding(18).background(accent.opacity(0.08),in:RoundedRectangle(cornerRadius:15))
+    func review(_ r:Record)->Bool {
+        r.protection != .verified || r.summitState == .current || r.summitState == .unknown || r.packageProbe == true || (r.newScripts ?? 0)>0 || r.missing>0
     }
-    func finding(_ title:String,_ icon:String,_ tint:Color,_ count:Int,_ caption:String,_ at:Int64,
-                 _ name:String,_ value:Int,_ extra:String?,_ other:Int) -> some View {
-        VStack(alignment:.leading,spacing:11) {
-            HStack(spacing:8) {
-                Image(systemName:icon).foregroundStyle(tint)
-                Text(title).font(.system(size:16,weight:.semibold))
-                Spacer(minLength:2)
-                if extra != nil { Text("Monitor only").font(.system(size:11,weight:.medium)).foregroundStyle(tint).padding(.horizontal,8).padding(.vertical,4).background(tint.opacity(0.08),in:Capsule()) }
-            }.frame(height:24)
-            HStack(alignment:.firstTextBaseline,spacing:10) {
-                Text(count.formatted()).font(.system(size:37,weight:.bold,design:.rounded)).foregroundStyle(tint)
-                Text(caption).foregroundStyle(slate)
-            }
-            Divider()
+    var history:some View {
+        let rows=m.history.filter { filter==0 || (filter==1 ? review($0):($0.newScripts ?? 0)>0) }
+        let row=rows.first { $0.date==selected } ?? rows.first
+        return VStack(alignment:.leading,spacing:14) {
             HStack {
-                Text(name); Text(value.formatted()).fontWeight(.semibold).foregroundStyle(ink)
-                if let extra { Spacer(); Text(extra); Text(other.formatted()).fontWeight(.semibold).foregroundStyle(ink) }
-            }.foregroundStyle(slate).font(.system(size:12))
-            HStack { Text("Latest file"); Spacer(); Text(stamp(at)).fontWeight(.medium) }.foregroundStyle(slate).font(.system(size:12))
-        }.panel()
-    }
-    var history: some View {
-        VStack(spacing:12) {
-            HStack {
-                Text("\(m.history.count) of 1,440 local scan summaries").foregroundStyle(slate)
+                Picker("Filter",selection:$filter) {
+                    Text("All scans").tag(0); Text("For review").tag(1); Text("New scripts").tag(2)
+                }.pickerStyle(.segmented).labelsHidden().frame(width:310)
+                Text(rows.count==1 ? "1 scan":"\(rows.count) scans").foregroundStyle(slate)
                 Spacer()
-                Button("Clear history…") { m.confirm = true }.disabled(m.history.isEmpty)
-                    .confirmationDialog("Clear local scan history?",isPresented:$m.confirm) {
-                        Button("Clear history",role:.destructive) { m.clearHistory() }
-                        Button("Cancel",role:.cancel) {}
-                    } message:{ Text("Only stored summaries will be removed. The current result, Claude files and DNS rules will stay in place.") }
+                Button("Clear history…"){m.confirm=true}.disabled(m.history.isEmpty)
+                    .confirmationDialog("Clear saved scans?",isPresented:$m.confirm) {
+                        Button("Clear history",role:.destructive){m.clearHistory(); selected=nil}
+                        Button("Cancel",role:.cancel){}
+                    } message:{Text("Current findings, notification baselines and DNS settings stay in place.")}
             }
-            Table(m.history) {
-                TableColumn("Scan time") { Text($0.date.formatted(date:.numeric,time:.standard)) }.width(min:145)
-                TableColumn("Sift DNS") { r in Text(r.protection.rawValue).foregroundStyle(r.protection == .verified ? ocean:amber) }.width(min:125)
-                TableColumn("Pixels") { Text($0.pixels.formatted()) }.width(48)
-                TableColumn("Cache") { Text($0.code.formatted()) }.width(45)
-                TableColumn("Summit") { r in Text(r.summitState?.rawValue ?? "Legacy").help(r.claudeVersion ?? "Cache only") }.width(83)
-                TableColumn("Probes") { r in
-                    Text(r.cacheProbes.map { (r.packageProbe == true ? "App + " : r.packageProbe == nil ? "? + " : "") + String($0) } ?? "—")
-                }.width(72)
-                TableColumn("Skipped") { Text($0.skipped.formatted()) }.width(55)
-                TableColumn("Missing") { Text($0.missing.formatted()) }.width(55)
-            }.overlay { if m.history.isEmpty { Text("No saved scans yet").foregroundStyle(slate) } }
-            Text("Probes shows installed matches (App) and cached file counts. ? means unavailable. Cache counts Summit files.").foregroundStyle(slate)
-        }.panel()
+            Table(rows,selection:$selected) {
+                TableColumn("Scan time"){Text($0.date.formatted(date:.numeric,time:.standard))}.width(min:150)
+                TableColumn("Sift DNS"){Text($0.protection.rawValue)}.width(min:120)
+                TableColumn("Summit"){Text($0.summitState?.rawValue ?? "Legacy")}.width(87)
+                TableColumn("App probe"){Text($0.packageProbe.map{$0 ? "Match":"Clear"} ?? "—")}.width(78)
+                TableColumn("New scripts"){Text($0.newScripts?.formatted() ?? "—")}.width(84)
+            }.overlay { if rows.isEmpty { ContentUnavailableView("No matching scans",systemImage:"clock") } }
+            if let r=row {
+                let summary="\(r.date.formatted(date:.abbreviated,time:.standard))  ·  Claude \(r.claudeVersion ?? "unknown")\nSift DNS: \(r.protection.rawValue)  ·  Summit: \(r.summitState?.rawValue ?? "Legacy")  ·  Installed probe: \(r.packageProbe.map{$0 ? "Match":"Clear"} ?? "—")\nCached pixels: \(r.pixels)  ·  Summit files: \(r.code)  ·  Cached probes: \(r.cacheProbes?.formatted() ?? "—")  ·  New scripts: \(r.newScripts?.formatted() ?? "—")\nFiles: \(r.files)  ·  Skipped: \(r.skipped)  ·  Missing folders: \(r.missing)"
+                HStack {
+                    Text(summary).lineSpacing(4).font(.system(size:12)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
+                    Spacer()
+                    Button(copied ? "Copied":"Copy summary") {
+                        NSPasteboard.general.clearContents()
+                        copied=NSPasteboard.general.setString(summary,forType:.string)
+                        DispatchQueue.main.asyncAfter(deadline:.now()+1.5){copied=false}
+                    }
+                }.panel(15)
+            }
+        }.onChange(of:filter){selected=nil}
     }
     var guide: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:20) {
+                note("Reviewing changes","Select any overview card to inspect its evidence. In Scan history, For review includes installed matches, new scripts, missing folders, unavailable app checks and unverified DNS. New scripts covers both Summit names and possible fingerprinting. Select a row to copy its summary. Earlier versions may lack some fields.")
                 note("Using the dashboard","Scans run about once a minute while this app is running. Close the window to keep the menu bar shield active. Click the shield to reopen or pause. Quit stops monitoring. Pausing or quitting leaves your existing DNS settings unchanged.")
                 note("Sift and the DNS check","Verified means both marked hosts entries are in place and macOS returned only the expected IPv4 and IPv6 sink addresses for s-cdn.anthropic.com at the last check. Other hosts, alternate resolvers and existing connections may still work. Rule installed means resolution was inconclusive. The dashboard never edits DNS or tests a remote connection.")
                 note("Possible fingerprinting","The scanner looks for clusters of three signals within about 4 KB of a graphics or audio probe. It checks installed archives and supported cached scripts. The first cache scan establishes a baseline. Later scans alert on previously unseen matching content, even without a Claude update. The installed pattern alerts once per affected version and resets after a clear check. Ordinary rendering or compatibility tests can match. Uncached, obfuscated or split code may be missed.")
@@ -230,7 +348,7 @@ struct Dashboard: View {
                 note("Reading the indicators","Pixels are cached successful 1×1 GIF responses. Scripts include loaders. Glistening Summit counts code references. Reporting code is a subset, and schedule traces are storage files that may contain deleted keys. These indicators alone cannot establish execution, spyware, outgoing traffic or what a server received.")
                 note("Scope and limitations","The Blood engine reads Claude Desktop’s HTTP cache, shared dictionary and local storage. Missing folders, unsupported formats, incomplete records and the 8 MiB size limit affect coverage. Cache eviction can reduce counts. Dates reflect file changes in local time. The chart uses up to 2,048 matches per series.")
                 note("Data stays on this Mac","History keeps up to 1,440 summaries in app preferences. Use Scan history to clear them. Local checksums prevent duplicate script alerts. No URLs from the cache, message contents or account identifiers are saved. This independent utility is unaffiliated with Anthropic and Sift.")
-            }.panel().padding(2)
+            }.panel(24)
         }
     }
     func note(_ title:String,_ text:String) -> some View {
@@ -241,43 +359,49 @@ struct Dashboard: View {
     }
 }
 
-private struct Activity: View {
-    let t: Totals
-    var body: some View {
-        let cal = Calendar.current
-        let days = (-6...0).compactMap { cal.date(byAdding:.day,value:$0,to:cal.startOfDay(for:Date())) }
-        let pixels = group(t.pixel_dates,cal), summit = group(t.summit_dates,cal)
-        let peak = max(1,days.map{max(pixels[$0] ?? 0,summit[$0] ?? 0)}.max() ?? 0)
-        VStack(alignment:.leading,spacing:10) {
+private struct Activity:View {
+    let t:Totals
+    @State private var period=7
+    @State private var hover:Date?
+    var body:some View {
+        let cal=Calendar.current
+        let days=(-(period-1)...0).compactMap { cal.date(byAdding:.day,value:$0,to:cal.startOfDay(for:Date())) }
+        let pixels=group(t.pixel_dates,cal), summit=group(t.summit_dates,cal)
+        let peak=max(1,days.map { max(pixels[$0] ?? 0,summit[$0] ?? 0) }.max() ?? 0)
+        VStack(alignment:.leading,spacing:12) {
             HStack {
-                Text("Cache changes").font(.system(size:16,weight:.semibold))
+                Text("Cache activity").font(.system(size:16,weight:.semibold))
                 Spacer()
-                legend("Sift pixels",ocean)
-                legend("Summit code",violet)
+                Picker("Period",selection:$period){Text("7 days").tag(7);Text("14 days").tag(14)}.labelsHidden().pickerStyle(.segmented).frame(width:140)
             }
-            HStack(alignment:.bottom,spacing:6) {
-                ForEach(days,id:\.self) { day in
-                    VStack(spacing:5) {
-                        HStack(alignment:.bottom,spacing:4) {
+            HStack(spacing:14) {
+                legend("Sift pixels",ocean); legend("Summit code",violet)
+            }
+            HStack(alignment:.bottom,spacing:1) {
+                ForEach(days,id:\.self){ day in
+                    VStack(spacing:6) {
+                        HStack(alignment:.bottom,spacing:3) {
                             bar(pixels[day] ?? 0,peak,ocean)
                             bar(summit[day] ?? 0,peak,violet)
-                        }.frame(height:74,alignment:.bottom)
-                        Text(day.formatted(.dateTime.month(.abbreviated).day())).font(.system(size:11)).foregroundStyle(slate)
-                    }.frame(maxWidth:.infinity)
+                        }.frame(height:85,alignment:.bottom)
+                        Text(day.formatted(.dateTime.day())).font(.caption).foregroundStyle(slate)
+                    }.frame(maxWidth:.infinity).background(hover==day ? page:.clear,in:RoundedRectangle(cornerRadius:5))
+                    .contentShape(Rectangle()).onHover { hover=$0 ? day:nil }
+                    .accessibilityElement(children:.ignore).accessibilityLabel(detail(day,pixels,summit))
                 }
-            }
-            Text("Files by last modification date. Counts do not measure network requests.").font(.system(size:12)).foregroundStyle(slate)
+            }.background { VStack { ForEach(0..<3,id:\.self){_ in Divider();Spacer()} }.padding(.bottom,21) }
+            Text(hover.map{detail($0,pixels,summit)} ?? "Files by modification date  ·  "+days[0].formatted(.dateTime.month().day())+" – "+Date().formatted(.dateTime.month().day()))
+                .font(.system(size:11)).foregroundStyle(slate)
         }
+    }
+    func detail(_ day:Date,_ a:[Date:Int],_ b:[Date:Int])->String {
+        "\(day.formatted(.dateTime.month().day()))  ·  \(a[day] ?? 0) Sift pixels  ·  \(b[day] ?? 0) Summit files"
+    }
+    func bar(_ n:Int,_ peak:Int,_ color:Color)->some View {
+        RoundedRectangle(cornerRadius:3).fill(n==0 ? line:color).frame(width:period==7 ? 12:7,height:n==0 ? 3:max(4,78*CGFloat(n)/CGFloat(peak)))
     }
     func group(_ times:[Int64],_ cal:Calendar) -> [Date:Int] {
         times.reduce(into:[:]) { a,x in a[cal.startOfDay(for:Date(timeIntervalSince1970:Double(x)/1e9)),default:0] += 1 }
-    }
-    func bar(_ n:Int,_ peak:Int,_ color:Color) -> some View {
-        VStack(spacing:3) {
-            if n > 0 { Text(n.formatted()).font(.system(size:11,weight:.medium)).foregroundStyle(color) }
-            RoundedRectangle(cornerRadius:3).fill(n == 0 ? slate.opacity(0.17):color)
-                .frame(width:18,height:n == 0 ? 2 : max(4,54*CGFloat(n)/CGFloat(peak)))
-        }.frame(minWidth:24).help("\(n) matching files")
     }
     func legend(_ text:String,_ color:Color) -> some View {
         HStack(spacing:5) { Circle().fill(color).frame(width:8,height:8); Text(text).font(.system(size:12)).foregroundStyle(slate) }.padding(.leading,8)

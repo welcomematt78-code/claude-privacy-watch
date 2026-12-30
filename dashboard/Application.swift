@@ -73,7 +73,7 @@ final class WatchDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(scan); menu.addItem(pause); menu.addItem(.separator())
         menu.addItem(withTitle:"Quit Claude Privacy Watch",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"").target = NSApp
         item.menu = menu
-        window = NSWindow(contentRect:NSRect(x:0,y:0,width:1050,height:735),
+        window = NSWindow(contentRect:NSRect(x:0,y:0,width:1120,height:760),
             styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
         window.title = "Claude Privacy Watch"; window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true; window.isReleasedWhenClosed = false
@@ -84,7 +84,7 @@ final class WatchDelegate: NSObject, NSApplicationDelegate {
         window.contentView = host
         window.minSize = NSSize(width:965,height:590)
         window.center()
-        window.setFrameAutosaveName("PrivacyWatchDashboard")
+        window.setFrameAutosaveName("PrivacyWatchDashboardV2")
         m.onChange = { [weak self] in self?.update() }
         show(); m.start()
     }

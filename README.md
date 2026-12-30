@@ -1,8 +1,10 @@
 # Claude Privacy Watch
 
-## Mac dashboard · 1.3.0 (build 130)
+## Mac dashboard · 1.4.0 (build 140)
 
 [Download the latest release](https://github.com/welcomematt78-code/claude-privacy-watch/releases/latest) for Apple Silicon on macOS 15 or later. The dashboard checks the installed Claude app separately from cache traces and alerts you when known Glistening Summit markers appear in an installed version. It also looks for possible fingerprinting patterns in installed files and cached scripts without relying on a component name. A match does not establish that the code ran. See the [dashboard guide](dashboard/README.md) for alert behavior, coverage and build instructions.
+
+Select a check on the overview to inspect its evidence. Compare 7 or 14 days of cache changes and filter scan history for new scripts or results that need review. The [design guide](dashboard/DESIGN.md) explains the interface.
 
 ## Standalone command-line utility
 
