@@ -1,0 +1,8 @@
+Package {
+    name: "watch",
+    entry: "watch.main",
+    ffi: Ffi {
+        symbols: ["compression_decode_buffer"],
+        macos: Link { libs: ["compression"] },
+    },
+}

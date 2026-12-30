@@ -1,0 +1,447 @@
+namespace watch
+
+// Only categorical observations survive a scan. No URL, payload or identifier is logged.
+@derive(Copy, std.Eq)
+struct Hit {
+    pixel: bool = false,
+    script: bool = false,
+    summit: bool = false,
+    reporter: bool = false,
+    schedule: bool = false,
+    skipped: bool = false,
+}
+
+fn has(data: [u8], word: str) -> bool {
+    std.bytes.find(data, 0, data.len(), word) < data.len()
+}
+
+fn code(data: [u8]) -> Hit {
+    let summit = has(data, "glistening_summit") || has(data, "glisteningSummit")
+    Hit {
+        summit,
+        reporter: summit && has(data, "device_check_token") && has(data, "browser_report"),
+        script: has(data, "s-122.js") && has(data, "_sift"),
+    }
+}
+
+// Apple Compression.framework, COMPRESSION_BROTLI. Blood supplies each slice length.
+extern service Compression {
+    fn expand(mut out: [u8], input: [u8], @ptr scratch: Option<[u8]>, algorithm: u32) -> u64 = "compression_decode_buffer"
+}
+
+fn brotli(data: [u8]) -> Hit needs { Compression } {
+    if data.is_empty() { return Hit { skipped: true } }
+    {
+        let max: u64 = 8388608
+        let size = std.num.min(max, 4096 + data.len() * 6)
+        loop {
+            let buf = std.bytes.Bytes.zeroed(size)
+            let written = Compression.expand(mut buf.slice_mut(0, size), data, .None, 0xB02)
+            if written == 0 { return Hit { skipped: true } }
+            if written < size { return code(buf.view_of()[0..written]) }
+            if size == max { return Hit { skipped: true } }
+            size = std.num.min(max, size * 2)
+        }
+    }
+}
+
+fn decode(data: [u8], meta: [u8]) -> Hit needs { Compression } {
+    let cap: u64 = 8388608
+    if has(meta, "content-encoding:zstd") || has(meta, "content-encoding: zstd") {
+        let decoded = std.compress.zstd.decompress(data, cap) ?? return Hit { skipped: true }
+        return code(decoded)
+    }
+    if has(meta, "content-encoding:gzip") || has(meta, "content-encoding: gzip") {
+        let decoded = std.compress.gzip.decompress(data, cap) ?? return Hit { skipped: true }
+        return code(decoded)
+    }
+    if has(meta, "content-encoding:br") || has(meta, "content-encoding: br") { return brotli(data) }
+    // With a shared dictionary, Chromium can store already-decoded JavaScript.
+    if has(meta, "content-encoding:dcz") && (has(data, "export") || has(data, "function")) { return code(data) }
+    if has(meta, "content-encoding:") { return Hit { skipped: true } }
+    code(data)
+}
+
+// Chromium simple cache v5. Require a complete record and a matching response.
+// The host is anchored to the cache key, never matched within another URL.
+fn classify(key: [u8], body: [u8], meta: [u8]) -> Hit needs { Compression } {
+    let cut = std.bytes.find_byte(key, 0, key.len(), 63)
+    let base = std.text.from_utf8_slice(key[0..cut]) ?? return Hit { skipped: true }
+    let prefix = "1/0/https://s-cdn.anthropic.com/"
+    if base.starts_with(prefix) {
+        let ok = has(meta, "HTTP/1.1 200") || has(meta, "HTTP/2 200")
+        if !ok { return Hit {} }
+        let pixel = base.starts_with("1/0/https://s-cdn.anthropic.com/images/") &&
+            base.ends_with(".gif") && cut < key.len() && has(key, "bk=") &&
+            has(meta, "image/gif") && body.len() >= 10 &&
+            (has(body[0..6], "GIF89a") || has(body[0..6], "GIF87a")) &&
+            body[6] == 1 && body[7] == 0 && body[8] == 1 && body[9] == 0
+        return Hit { pixel, script: base.starts_with("1/0/https://s-cdn.anthropic.com/js/s-") && base.ends_with(".js") }
+    }
+    if (base.starts_with("1/0/https://assets-proxy.anthropic.com/") ||
+        base.starts_with("1/0/https://claude.ai/") ||
+        base.starts_with("1/0/https://assets.claude.ai/")) && base.ends_with(".js") {
+        return decode(body, meta)
+    }
+    Hit {}
+}
+
+fn cache(data: [u8]) -> Hit needs { Compression } {
+    let n = data.len()
+    let skip = Hit { skipped: true }
+    if n < 72 { return skip }
+    let head = std.bytes.Reader.new(data)
+    if (head.u64_le() ?? 0) != 0xfcfb6d1ba7725c30u64 || (head.u32_le() ?? 0) != 5 { return skip }
+    let key_end = 24 + (head.u32_le() ?? 0).to_u64()
+    let tail = std.bytes.Reader.new(data[n-24..n])
+    if (tail.u64_le() ?? 0) != 0xf4fa6f45970d41d8u64 { return skip }
+    let flags = tail.u32_le() ?? 0
+    let _ = tail.u32_le()
+    let meta_size = (tail.u32_le() ?? 0).to_u64()
+    let digest: u64 = if (flags & 2) != 0 { 32 } else { 0 }
+    if key_end + meta_size + digest + 48 > n { return skip }
+    let end = n - 24 - digest
+    let begin = end - meta_size
+    classify(data[24..key_end], data[key_end..begin-24], data[begin..end])
+}
+
+@derive(Copy, std.Eq)
+enum Source { Http, Dictionary, Storage }
+
+fn inspect(path: str, kind: Source) -> Hit needs { std.sys.Fs, Compression } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    let hit = try { read_file(fd, kind)? }
+    std.sys.Fs.close(move fd)?
+    hit?
+}
+
+fn read_file(fd: std.os.Fd, kind: Source) -> Hit needs { std.sys.Fs, Compression } fails { std.sys.IoError } {
+    let info = std.sys.Fs.stat_fd(fd)?
+    if info.kind != std.sys.FileKind.File || info.len > 8388608 { return Hit { skipped: true } }
+    let bytes = std.bytes.Bytes.new()
+    if kind == Source.Http && info.len > 256 {
+        let _ = std.sys.Fs.read_at(fd, 0, 256, mut bytes)?
+        if !has(bytes, "https://assets-proxy.anthropic.com/") && !has(bytes, "https://s-cdn.anthropic.com/") &&
+            !has(bytes, "https://assets.claude.ai/") && !has(bytes, "https://claude.ai/") { return Hit {} }
+        bytes.clear()
+    }
+    if std.sys.Fs.read_at(fd, 0, info.len, mut bytes)? != info.len { return Hit { skipped: true } }
+    match kind {
+        .Storage => Hit { schedule: has(bytes, "glistening_summit.next") || has(bytes, "glistening_summit.last") },
+        .Dictionary => code(bytes),
+        .Http => cache(bytes),
+    }
+}
+
+@derive(Copy)
+struct Memo { changed: i64, inode: u64, hit: Hit }
+
+@derive(std.Eq)
+struct Totals {
+    count: u64 = 0, missing: u64 = 0, skipped: u64 = 0, pixels: u64 = 0,
+    scripts: u64 = 0, summit: u64 = 0, reports: u64 = 0, schedules: u64 = 0,
+    latest: i64 = 0, latest_sum: i64 = 0, latest_script: i64 = 0,
+}
+
+fn tally(mut r: Totals, hit: Hit, at: i64) {
+    r.count += 1
+    if hit.skipped { r.skipped += 1 }
+    if hit.script {
+        r.scripts += 1
+        if at > r.latest_script { r.latest_script = at }
+    }
+    if hit.pixel {
+        r.pixels += 1
+        if at > r.latest { r.latest = at }
+    }
+    if hit.summit {
+        r.summit += 1
+        if at > r.latest_sum { r.latest_sum = at }
+    }
+    if hit.reporter { r.reports += 1 }
+    if hit.schedule { r.schedules += 1 }
+}
+
+fn scan_dir(dir: str, kind: Source, old: Map<str,Memo>, mut fresh: Map<str,Memo>, mut r: Totals)
+needs { std.sys.Fs, Compression } {
+    if (std.sys.Fs.stat(dir) ?? { r.missing += 1; return }).kind != std.sys.FileKind.Dir {
+        r.missing += 1
+        return
+    }
+    let items = std.sys.Fs.list(dir) ?? { r.missing += 1; return }
+    for item in items {
+        let name = item.name
+        if kind == Source.Storage {
+            if !name.ends_with(".ldb") && !name.ends_with(".log") { continue }
+        } else if !name.ends_with("_0") { continue }
+        let path = std.path.join(dir, name)
+        let info = std.sys.Fs.stat(path) ?? { r.skipped += 1; continue }
+        if info.kind != std.sys.FileKind.File { r.skipped += 1; continue }
+        let previous = old.lookup(path)
+        let hit = if previous is .Some(saved) && saved.changed == info.changed.ns && saved.inode == info.inode {
+            saved.hit
+        } else { inspect(path, kind) ?? Hit { skipped: true } }
+        tally(mut r, hit, info.modified.ns)
+        fresh.insert(move path, Memo { changed: info.changed.ns, inode: info.inode, hit })
+    }
+}
+
+
+fn row4() -> str { "0.0.0.0 s-cdn.anthropic.com # Claude-Sift-privacy-v1" }
+fn row6() -> str { ":: s-cdn.anthropic.com # Claude-Sift-privacy-v1" }
+
+fn rule(text: str) -> str {
+    let marked: u64 = 0
+    for line in text.lines() {
+        if line == row4() || line == row6() { marked += 1; continue }
+        if line.contains("Claude-Sift-privacy-v1") { return "conflict" }
+        let lower = std.bytes.Bytes.new()
+        for byte in std.bytes.of_str(line) {
+            if byte == 35 { break }
+            lower.push_byte(std.text.ascii_lower(byte))
+        }
+        if (lower.to_str() ?? return "conflict").contains("s-cdn.anthropic.com") { return "conflict" }
+    }
+    if marked == 0 { return "absent" }
+    if marked == 2 && text.contains("${row4()}\n") && text.contains("${row6()}\n") { return "installed" }
+    "conflict"
+}
+
+fn plan(text: str, add: bool) -> Option<str> {
+    if text.is_empty() || !text.ends_with("\n") || text.contains("\r") { return .None }
+    if add && rule(text) == "absent" { return .Some("$text${row4()}\n${row6()}\n") }
+    if !add && rule(text) == "installed" {
+        return .Some(text.replace("${row4()}\n", "").replace("${row6()}\n", ""))
+    }
+    .None
+}
+
+fn edit_expression(add: bool) -> str {
+    if add { return "$$a\\\n${row4()}\\\n${row6()}" }
+    r#"/^0[.]0[.]0[.]0 s-cdn[.]anthropic[.]com # Claude-Sift-privacy-v1$/d
+/^:: s-cdn[.]anthropic[.]com # Claude-Sift-privacy-v1$/d"#
+}
+
+fn say(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$s\n")?
+}
+
+fn run(tool: str, move args: Vec<str>, terminal: bool) -> std.sys.Output
+needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(tool)
+    cmd.args = move args
+    if terminal { cmd.stdout = .Inherit; cmd.stderr = .Inherit }
+    std.sys.Process.run_status(cmd)?
+}
+
+priv fn change(add: bool, confirm: bool) -> u8
+needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let file = "/private/etc/hosts"
+    let info = std.sys.Fs.stat(file)?
+    if info.kind != std.sys.FileKind.File || info.len > 1048576 {
+        say("Stopped. Unexpected hosts file.")?
+        return 1
+    }
+    let original = std.sys.Fs.read_text(file)?
+    let action = if add { "block-sift" } else { "undo" }
+    say("Sift rule in hosts file · ${rule(original)}")?
+    let .Some(expected) = plan(original, add) else {
+        say("Nothing changed. Check for duplicate rules or a nonstandard hosts file.")?
+        return 1
+    }
+    let verb = if add { "Add" } else { "Remove" }
+    say("$verb two entries for s-cdn.anthropic.com only. Applies to every app on this Mac.")?
+    say("Sign-in may be affected. The rule cannot prevent local collection.")?
+    let edit = edit_expression(add)
+    let preview = run("/usr/bin/sed", ["-e", edit.clone(), file.clone()], false)?
+    if preview.status != std.sys.Exit.Code(0) || preview.stdout != expected {
+        say("Unexpected preview. Nothing changed.")?
+        return 1
+    }
+    if !confirm {
+        say("Preview only. After quitting Claude, run again with $action --confirm to apply.")?
+        return 0
+    }
+    let check = run("/usr/bin/pgrep", ["-x", "Claude"], false)?
+    if check.status != std.sys.Exit.Code(1) || !check.stderr.is_empty() {
+        say("Claude appears open or its status is unavailable. Quit Claude and retry.")?
+        return 1
+    }
+    let auth = run("/usr/bin/sudo", ["-v"], true)?
+    if auth.status != std.sys.Exit.Code(0) { say("Administrator permission unavailable.")?; return 1 }
+    let suffix = ".sift-backup-${std.sys.Clock.wall().ns}"
+    if std.sys.Fs.exists("$file$suffix")? || std.sys.Fs.read_text(file)? != original {
+        say("The hosts file changed or a backup exists. Stopped.")?
+        return 1
+    }
+    let result = run("/usr/bin/sudo", ["-n", "/usr/bin/sed", "-i", suffix.clone(), "-e", edit.clone(), file.clone()], true)?
+    if result.status != std.sys.Exit.Code(0) || std.sys.Fs.read_text(file)? != expected {
+        say("Change not verified. Inspect $file and $file$suffix before continuing.")?
+        return 1
+    }
+    say("Verified file change. Backup saved at $file$suffix")?
+    let flush = run("/usr/bin/sudo", ["-n", "/usr/bin/dscacheutil", "-flushcache"], true)?
+    if flush.status != std.sys.Exit.Code(0) { say("DNS cache flush failed. Restart before testing.")?; return 1 }
+    if add { say("Reopen Claude. If work is disrupted, quit it and run undo --confirm.")? }
+    else { say("The two marked entries were removed. Reopen Claude.")? }
+    0
+}
+
+
+fn stamp(ns: i64) -> str {
+    if ns == 0 { return "none seen" }
+    std.time.format_rfc3339(std.time.Timestamp { ns })
+}
+
+fn report(r: Totals, state: str) needs { std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    say("\nClaude Privacy Watch   /   ${std.time.format_rfc3339(std.sys.Clock.wall())}")?
+    say("Sift                 ${r.pixels} pixel responses · ${r.scripts} script or loader records")?
+    say("Latest pixel file    ${stamp(r.latest)}")?
+    say("Latest Sift code     ${stamp(r.latest_script)}")?
+    say("Sift hosts rule      $state")?
+    say("Glistening Summit    ${r.summit} code records · ${r.reports} with reporting code")?
+    say("Latest code file     ${stamp(r.latest_sum)}")?
+    say("Schedule traces      ${r.schedules} storage file(s), including possible deletions")?
+    say("Coverage             ${r.count} files · ${r.skipped} skipped · ${r.missing} directories unavailable")?
+    say("Times are file changes. Cached code alone does not establish transmission.")?
+}
+
+fn monitor(root: str, watch_mode: bool) -> u8
+needs { Compression, std.sys.Fs, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError } {
+    let previous = Map.new<str,Memo>()
+    let last = Totals {}
+    let old_rule = ""
+    if watch_mode { say("Watching local cache changes every 60 seconds. Press Control-C to stop.")? }
+    loop {
+        let fresh = Map.new<str,Memo>()
+        let r = Totals {}
+        scan_dir("$root/Cache.noindex/Cache_Data", .Http, previous, mut fresh, mut r)
+        scan_dir("$root/Shared Dictionary/cache", .Dictionary, previous, mut fresh, mut r)
+        scan_dir("$root/Local Storage/leveldb", .Storage, previous, mut fresh, mut r)
+        let state = try { rule(std.sys.Fs.read_text("/private/etc/hosts")?) } catch { _ => { std.sys.Stdio.eprintln("Hosts file unreadable."); "unavailable" } }
+        last.count = r.count
+        if last != r || old_rule != state { report(r, state)? }
+        if !watch_mode { return if r.missing == 3 { 1 } else { 0 } }
+        previous = move fresh
+        last = r
+        old_rule = move state
+        std.sys.Clock.sleep(std.time.seconds(60))
+    }
+}
+
+fn dispatch() -> u8 needs { Compression, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Env, std.sys.Process }
+fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    let op = if args.is_empty() { "scan" } else { args[0].clone() }
+    if args.len() <= 1 && (op == "scan" || op == "watch") {
+        let .Some(home) = std.sys.Env.var("HOME") else { say("HOME unavailable.")?; return 1 }
+        if !home.starts_with("/") { say("Expected an absolute home directory.")?; return 1 }
+        return monitor("$home/Library/Application Support/Claude", op == "watch")?
+    }
+    if (op == "block-sift" || op == "undo") && (args.len() == 1 || (args.len() == 2 && args[1] == "--confirm")) {
+        return change(op == "block-sift", args.len() == 2)?
+    }
+    say("Claude Privacy Watch 1.0.0 · macOS\n  scan                 Local snapshot (default)\n  watch                Refresh every minute, printing changes\n  block-sift           Preview single-host DNS rule\n  undo                 Preview removal of tagged entries\n  Add --confirm only to apply a previewed change. Glistening Summit is monitor-only.")?
+    if op == "--help" || op == "help" { 0 } else { 2 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Compression } {
+        try { dispatch()? } catch {
+            _ => { std.sys.Stdio.eprintln("Could not complete the operation. Review file access and settings."); 1 }
+        }
+    }
+}
+
+
+// Fixtures contain no user traffic. All tests run without administrator privileges.
+test "distinguish a reporting component from a generic reference" {
+    assert code("cai_glistening_summit").summit
+    assert !code("glisteningSummit").reporter
+    assert code("glistening_summit device_check_token browser_report").reporter
+    assert !code("device_check_token browser_report").summit
+    assert !code("glistening_galaxy").summit
+    assert !code("siftDown").script
+    assert code("s-122.js _sift").script
+}
+
+test "zstd gzip and Brotli" {
+    provide { Compression } {
+        let z = std.compress.zstd.compress("glistening_summit")
+        let g = std.compress.gzip.compress("glistening_summit")
+        let br: Vec<u8> = [11,8,128,103,108,105,115,116,101,110,105,110,103,95,115,117,109,109,105,116,3]
+        assert decode(z, "content-encoding:zstd").summit
+        assert decode(g, "content-encoding:gzip").summit
+        assert decode(br, "content-encoding:br").summit
+        assert decode("export glisteningSummit", "content-encoding:dcz").summit
+        assert decode("bad", "content-encoding:zstd").skipped
+    }
+}
+
+test "truncated records and bad lengths" {
+    provide { Compression } {
+        let buf = std.bytes.Bytes.zeroed(100)
+        for i in 0..100u64 { assert cache(buf.view_of()[0..i]).skipped }
+        let data = std.bytes.Bytes.new()
+        data.push_u64_le(0xfcfb6d1ba7725c30u64)
+        data.push_u32_le(5)
+        data.push_u32_le(0xffffffffu32)
+        data.resize(48, 0)
+        data.push_u64_le(0xf4fa6f45970d41d8u64)
+        data.resize(72, 0)
+        assert cache(data).skipped
+    }
+}
+
+test "pixel evidence requires a specific origin, response and size" {
+    provide { Compression } {
+        let key = "1/0/https://s-cdn.anthropic.com/images/1.gif?bk=demo"
+        let ok = "HTTP/1.1 200 OK content-type:image/gif"
+        let gif = std.bytes.Bytes.new()
+        gif.push_str("GIF89a")
+        gif.push_u16_le(1)
+        gif.push_u16_le(1)
+        assert classify(key, gif, ok).pixel
+        assert !classify("1/0/https://example.org/?url=$key", gif, ok).pixel
+        assert !classify("1/0/https://s-cdn.anthropic.com.example.org/images/1.gif?bk=a", gif, ok).pixel
+        assert !classify(key, gif, "HTTP/1.1 403 image/gif").pixel
+        assert !classify(key, "invalid", ok).pixel
+    }
+}
+
+test "hosts edit round trip keeps comments blank lines and later edits" {
+    let initial = "127.0.0.1 localhost\n# example\n\n"
+    let after = plan(initial, true) ?? ""
+    assert rule(after) == "installed"
+    assert plan(after, true).is_none()
+    let other = "192.0.2.10 other.example\n"
+    assert (plan("$after$other", false) ?? "") == "$initial$other"
+    assert plan(initial, false).is_none()
+}
+
+test "refuse conflicts and unusual input" {
+    assert plan("127.0.0.1 S-CDN.Anthropic.com.\n", true).is_none()
+    assert plan("127.0.0.1 localhost", true).is_none()
+    assert plan("", true).is_none()
+    assert rule("${row6()}\n") == "conflict"
+    assert rule("${row4()}\n${row4()}\n") == "conflict"
+    assert rule("# s-cdn.anthropic.com\n") == "absent"
+}
+
+test "macOS sed backup and undo in an isolated directory" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("watch-test")?
+        let file = std.path.join(tmp.path(), "hosts")
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let original = "127.0.0.1 localhost\n# existing\n\n"
+        std.sys.write_text(file, original)?
+        let add = run("/usr/bin/sed", ["-i", ".original", "-e", edit_expression(true), file.clone()], false)?
+        assert add.status == std.sys.Exit.Code(0)
+        assert std.sys.Fs.read_text(file)? == (plan(original, true) ?? "")
+        assert std.sys.Fs.read_text("$file.original")? == original
+        let undo = run("/usr/bin/sed", ["-i", ".undo", "-e", edit_expression(false), file.clone()], false)?
+        assert undo.status == std.sys.Exit.Code(0)
+        assert std.sys.Fs.read_text(file)? == original
+    }
+}
+
