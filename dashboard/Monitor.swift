@@ -61,6 +61,8 @@ struct Record: Identifiable, Codable {
     let date: Date
     let protection: Protection
     let pixels, code, files, missing, skipped: Int
+    var summitState: SummitState?
+    var claudeVersion: String?
     var id: Date { date }
     init(_ s: Snapshot, _ p: Protection) {
         date = s.date; protection = p
@@ -79,6 +81,15 @@ final class Monitor: ObservableObject {
     @Published var next = Date()
     @Published var confirm = false
     @Published var tab = 0
+    @Published var package = PackageResult()
+    @Published var alertMode = "Checking notifications…"
+    let alerts = SummitAlerts()
+    private let reader = PackageReader()
+    private let queue = DispatchQueue(label:"PrivacyWatch.package",qos:.utility)
+    var summitState: SummitState {
+        let t = current?.totals
+        return package.state(traces:(t?.summit ?? 0)+(t?.schedules ?? 0),complete:t?.missing == 0 && t?.skipped == 0)
+    }
     var testing = false
     private var scanner: Process?
     private var input: FileHandle?
@@ -97,6 +108,8 @@ final class Monitor: ObservableObject {
         return "Monitoring"
     }
     func start() {
+        alerts.changed = { [weak self] in self?.alertMode = $0 }
+        alerts.start()
         if let data = UserDefaults.standard.data(forKey:key),
             let entries = try? JSONDecoder().decode([Record].self, from:data) {
             history = Array(entries.prefix(1440))
@@ -149,6 +162,17 @@ final class Monitor: ObservableObject {
     func scan() {
         guard !busy && !paused else { return }
         busy = true; timer?.invalidate(); onChange?()
+        if !testing { alerts.refresh() }
+        queue.async { [weak self] in
+            guard let self else { return }
+            let package = self.reader.read()
+            DispatchQueue.main.async {
+                guard !self.paused else { return }
+                self.package = package
+                if !self.testing { self.alerts.accept(package) }
+                self.onChange?()
+            }
+        }
         do {
             if scanner?.isRunning != true { try launch() }
             timeout?.invalidate()
@@ -169,13 +193,16 @@ final class Monitor: ObservableObject {
         }
         buffer.removeAll(keepingCapacity:true)
         let run = generation
-        DispatchQueue.global(qos:.utility).async { [weak self] in
+        queue.async { [weak self] in
             let result = Protection.resolve(snap.hosts)
             DispatchQueue.main.async {
                 guard let self, self.generation == run else { return }
                 self.timeout?.invalidate(); self.current = snap; self.protection = result
                 self.issue = snap.totals.missing == 3 ? "Claude Desktop cache unavailable. Check that Claude has run on this Mac." : nil
-                self.history.insert(Record(snap,result),at:0)
+                var row = Record(snap,result)
+                row.summitState = self.summitState
+                row.claudeVersion = self.package.version
+                self.history.insert(row,at:0)
                 if self.history.count > 1440 { self.history.removeLast() }
                 if !self.testing { self.persist() }; self.busy = false; self.schedule(); self.onChange?()
             }

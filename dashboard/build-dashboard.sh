@@ -19,7 +19,7 @@ cp PrivacyEngine.blood "$build/engine/src/watch.blood"
 flags=(-swift-version 5 -module-cache-path "$build/modules" -target arm64-apple-macos15.0 -file-prefix-map "$PWD"=.)
 swiftc "${flags[@]}" Icon.swift -o "$build/draw-icon"
 "$build/draw-icon" "$build/Watch.iconset" "$build/Watch.icns"
-swiftc "${flags[@]}" -O -parse-as-library Application.swift Monitor.swift Dashboard.swift -o "$build/PrivacyWatch"
+swiftc "${flags[@]}" -O -parse-as-library Application.swift Monitor.swift Summit.swift Dashboard.swift -o "$build/PrivacyWatch"
 mkdir -p "$app/Contents"/{MacOS,Resources/Notices,Helpers}
 cp Info.plist "$app/Contents/"
 cp "$build/PrivacyWatch" "$app/Contents/MacOS/"

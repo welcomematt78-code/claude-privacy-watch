@@ -1,5 +1,11 @@
 # Claude Privacy Watch
 
+## Mac dashboard · 1.2.0 (build 120)
+
+[Download the latest release](https://github.com/welcomematt78-code/claude-privacy-watch/releases/latest) for Apple Silicon on macOS 15 or later. The dashboard checks the installed Claude app separately from cache traces and alerts you when known Glistening Summit markers appear in an installed version. A match does not establish that the code ran. See the [dashboard guide](dashboard/README.md) for alert behavior, coverage and build instructions.
+
+## Standalone command-line utility
+
 A local macOS command-line utility written in [Blood](https://github.com/anomalyco/blood). It looks for Sift and Glistening Summit indicators in the Claude Desktop cache. It runs in the foreground and reports counts and file timestamps. No account, proxy, certificate, background service or network capture is required.
 
 **Monitoring is read-only.** The optional Sift rule affects the whole Mac. It can interfere with sign-in. Glistening Summit is monitor-only because blocking the shared Claude service could interrupt ordinary requests. This independent project is unaffiliated with Anthropic or Sift.

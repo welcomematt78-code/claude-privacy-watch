@@ -52,12 +52,13 @@ struct Dashboard: View {
                 default:
                     ScrollView {
                         VStack(spacing:16) {
+                            summitPanel
                             verification
                             if let t = m.current?.totals {
                                 HStack(spacing:16) {
                                     finding("Sift","waveform.path.ecg",ocean,t.pixels,"cached pixel responses",t.latest,
                                             "Scripts or loaders",t.scripts,nil,0)
-                                    finding("Glistening Summit","mountain.2.fill",violet,t.summit,"files with code references",t.latest_sum,
+                                    finding("Glistening Summit","mountain.2.fill",violet,t.summit,"cached files with references",t.latest_sum,
                                             "Reporting code",t.reports,"Schedule traces",t.schedules)
                                 }
                                 Activity(t:t).panel()
@@ -78,6 +79,30 @@ struct Dashboard: View {
             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
             .foregroundStyle(ink).background(Color(red:0.955,green:0.968,blue:0.977))
         }.ignoresSafeArea().font(.system(size:13)).environment(\.colorScheme,.light)
+    }
+    var summitPanel: some View {
+        let state = m.summitState
+        let color: Color = state == .current ? .red : state == .absent ? ocean : amber
+        return VStack(alignment:.leading,spacing:9) {
+            HStack {
+                Label("Glistening Summit",systemImage:"mountain.2.fill").font(.headline)
+                Text(state.rawValue).fontWeight(.semibold).foregroundStyle(color)
+                    .padding(.horizontal,10).padding(.vertical,4).background(color.opacity(0.1),in:Capsule())
+                Spacer()
+                Label(m.alertMode,systemImage:"bell").font(.caption).foregroundStyle(slate)
+            }
+            Text("Claude " + m.package.version + "  ·  " + summary(state))
+                .foregroundStyle(slate).fixedSize(horizontal:false,vertical:true)
+        }.panel()
+    }
+    func summary(_ state:SummitState) -> String {
+        switch state {
+        case .current: return "Installed code contains " + (m.package.markers ?? []).joined(separator:", ") + ". Execution is unconfirmed."
+        case .historical: return "Traces in local storage or cache only. No known markers in the installed app."
+        case .absent: return "No known markers in the installed app or local cache."
+        case .incomplete: return "No known markers in the installed app. Cache coverage is incomplete."
+        case .unknown: return "Waiting for both installed archives. Check /Applications/Claude.app if this persists."
+        }
     }
     var sidebar: some View {
         VStack(alignment:.leading,spacing:6) {
@@ -116,7 +141,7 @@ struct Dashboard: View {
                         .background(.white.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
                 }.buttonStyle(.plain).padding(.top,4)
             }.padding(15).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
-            Label("Local only  •  v1.1.0",systemImage:"lock.fill").font(.system(size:11)).foregroundStyle(.white.opacity(0.7)).padding([.top,.leading],10)
+            Label("Local only  •  v1.2.0",systemImage:"lock.fill").font(.system(size:11)).foregroundStyle(.white.opacity(0.7)).padding([.top,.leading],10)
         }.padding(.horizontal,14).padding(.top,53).padding(.bottom,24).frame(width:200)
         .foregroundStyle(.white).background(LinearGradient(colors:[ink,Color(red:0.04,green:0.12,blue:0.18)],startPoint:.top,endPoint:.bottom))
     }
@@ -171,12 +196,13 @@ struct Dashboard: View {
                 TableColumn("Scan time") { Text($0.date.formatted(date:.numeric,time:.standard)) }.width(min:145)
                 TableColumn("Sift DNS") { r in Text(r.protection.rawValue).foregroundStyle(r.protection == .verified ? ocean:amber) }.width(min:125)
                 TableColumn("Pixels") { Text($0.pixels.formatted()) }.width(48)
-                TableColumn("Summit") { Text($0.code.formatted()) }.width(54)
+                TableColumn("Cache") { Text($0.code.formatted()) }.width(45)
+                TableColumn("Summit") { r in Text(r.summitState?.rawValue ?? "Legacy").help(r.claudeVersion ?? "Cache only") }.width(83)
                 TableColumn("Files") { Text($0.files.formatted()) }.width(60)
                 TableColumn("Skipped") { Text($0.skipped.formatted()) }.width(55)
                 TableColumn("Missing") { Text($0.missing.formatted()) }.width(55)
             }.overlay { if m.history.isEmpty { Text("No saved scans yet").foregroundStyle(slate) } }
-            Text("Each row is a snapshot. Repeated counts can refer to the same files.").foregroundStyle(slate)
+            Text("Cache counts Summit files. Legacy rows predate app checks. Hover over a status for the Claude version.").foregroundStyle(slate)
         }.panel()
     }
     var guide: some View {
@@ -184,6 +210,7 @@ struct Dashboard: View {
             VStack(alignment:.leading,spacing:20) {
                 note("Using the dashboard","Scans run about once a minute while this app is running. Close the window to keep the menu bar shield active. Click the shield to reopen or pause. Quit stops monitoring. Pausing or quitting leaves your existing DNS settings unchanged.")
                 note("Sift and the DNS check","Verified means both marked hosts entries are in place and macOS returned only the expected IPv4 and IPv6 sink addresses for s-cdn.anthropic.com at the last check. Other hosts, alternate resolvers and existing connections may still work. Rule installed means resolution was inconclusive. The dashboard never edits DNS or tests a remote connection.")
+                note("Glistening Summit alerts","We check app.asar and ion-dist.asar in /Applications/Claude.app at startup and after changes. Detected means a known name appears in the installed files. Historical means only cached or stored traces were found, regardless of age. Renamed, compressed or remotely loaded code may go undetected. Alerts fire once per affected version and reset after a clear app check. Enable banners in System Settings → Notifications → Claude Privacy Watch or use the built-in dialog.")
                 note("Reading the indicators","Pixels are cached successful 1×1 GIF responses. Scripts include loaders. Glistening Summit counts code references. Reporting code is a subset, and schedule traces are storage files that may contain deleted keys. These indicators alone cannot establish execution, spyware, outgoing traffic or what a server received.")
                 note("Scope and limitations","The Blood engine reads Claude Desktop’s HTTP cache, shared dictionary and local storage. Missing folders, unsupported formats, incomplete records and the 8 MiB size limit affect coverage. Cache eviction can reduce counts. Dates reflect file changes in local time. The chart uses up to 2,048 matches per series.")
                 note("Data stays on this Mac","History keeps up to 1,440 summaries in app preferences. Use Scan history to clear them. No URLs from the cache, message contents or account identifiers are saved. This independent utility is unaffiliated with Anthropic and Sift.")

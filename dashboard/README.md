@@ -4,12 +4,24 @@ A standalone dashboard with a Blood scanner and native SwiftUI window. Independe
 
 ## Run
 
-Download the [Apple Silicon app](https://github.com/welcomematt78-code/claude-privacy-watch/releases/tag/v1.1.0) for macOS 15 or later. Unzip it, copy Claude Privacy Watch to Applications and open it. This build is ad hoc signed and has no Apple notarization. If macOS blocks the downloaded app, review the code and build locally. No administrator password, separate CLI process or Blood installation is required to run the app.
+Use the supplied version 1.2.0 archive on Apple Silicon with macOS 15 or later. Unzip it, copy Claude Privacy Watch to Applications and open it. This build is ad hoc signed and has no Apple notarization. If macOS blocks the downloaded app, review the code and build locally. No administrator password, separate CLI process or Blood installation is required to run the app.
 
 - **Overview** displays the last local resolver check, historical cache indicators and seven days of file modification dates. Choose **Scan now** to refresh.
 - **Scan history** keeps the last 1,440 local summaries and lets you clear them. Repeated counts may represent the same files.
 - **How it works** explains the indicators and coverage limits.
 - Closing the window leaves the shield in the menu bar. Use it to reopen, pause or quit. Scans run roughly once a minute while awake. Launch the app again after logging in. No login item is installed.
+
+## Glistening Summit in 1.2.0
+
+The app checks /Applications/Claude.app at startup and once a minute while awake and monitoring. It rereads app.asar and ion-dist.asar when the files or Info.plist change. The four exact names checked are glistening_summit, glisteningSummit, Glistening Summit and SendBrowserReport.
+
+- **Detected** means at least one of those names appears in the installed archives. It does not prove execution or transmission.
+- **Historical** means only cache or storage traces were found. These can be recent and do not rule out remotely delivered code.
+- **Absent** means no known markers were found in the files checked.
+- **Incomplete** means the installed check was clear but some local cache files were skipped or unavailable.
+- **Unavailable** means the installed check could not be completed. Older history rows are labeled Legacy.
+
+Allow notifications in System Settings → Notifications → Claude Privacy Watch for banners. If permission is unavailable the app uses a dialog instead. An affected version produces one alert, including after a restart if it has not already been alerted. A clean package scan resets the alert. History includes the Claude version and status. The last alerted version is stored separately to avoid duplicate alerts. Renamed, compressed or remotely delivered code can escape detection.
 
 ## Interpretation and privacy
 
@@ -28,4 +40,4 @@ bash build-dashboard.sh
 "build/Claude Privacy Watch.app/Contents/MacOS/PrivacyWatch" --self-test
 ```
 
-The optional self-test makes three local scans, checks DNS classification, pause and resume, and leaves scan history unchanged. Keep private cache contents and scan data out of issue reports.
+Run `bash test-summit.sh` for synthetic update tests. The optional self-test makes three local scans, checks DNS classification, pause and resume, and leaves scan history unchanged. Keep private cache contents and scan data out of issue reports.

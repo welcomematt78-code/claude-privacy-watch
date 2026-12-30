@@ -40,6 +40,7 @@ struct PrivacyWatch {
             }
             print("Scan",i,monitor.protection.rawValue,"files",snap.totals.count,"missing",snap.totals.missing)
         }
+        print("Claude",monitor.package.version,monitor.summitState.rawValue)
         monitor.stop()
         print("PASS")
     }
@@ -50,7 +51,7 @@ final class WatchDelegate: NSObject, NSApplicationDelegate {
     let m = Monitor()
     var window: NSWindow!
     var item: NSStatusItem!
-    let state = NSMenuItem(), dns = NSMenuItem(), scan = NSMenuItem(), pause = NSMenuItem()
+    let summit = NSMenuItem(), state = NSMenuItem(), dns = NSMenuItem(), scan = NSMenuItem(), pause = NSMenuItem()
     func applicationDidFinishLaunching(_ notification:Notification) {
         let main = NSMenu(), top = NSMenuItem(), actions = NSMenu()
         main.addItem(top); top.submenu = actions
@@ -64,7 +65,7 @@ final class WatchDelegate: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         menu.autoenablesItems = false
         state.isEnabled = false; dns.isEnabled = false
-        menu.addItem(state); menu.addItem(dns); menu.addItem(.separator())
+        menu.addItem(state); menu.addItem(dns); summit.isEnabled = false; menu.addItem(summit); menu.addItem(.separator())
         menu.addItem(withTitle:"Show Dashboard",action:#selector(show),keyEquivalent:"").target = self
         scan.title = "Scan Now"; scan.target = self; scan.action = #selector(refresh)
         pause.target = self; pause.action = #selector(toggle)
@@ -87,8 +88,9 @@ final class WatchDelegate: NSObject, NSApplicationDelegate {
         show(); m.start()
     }
     func update() {
-        let symbol = m.paused ? "pause.circle" : m.issue != nil || m.protection == .mismatch || m.protection == .conflict ? "exclamationmark.shield" : m.protection == .verified ? "checkmark.shield" : "shield"
+        let symbol = m.paused ? "pause.circle" : m.summitState == .current || m.summitState == .unknown || m.issue != nil || m.protection == .mismatch || m.protection == .conflict ? "exclamationmark.shield" : m.protection == .verified ? "checkmark.shield" : "shield"
         item.button?.image = NSImage(systemSymbolName:symbol,accessibilityDescription:"Claude Privacy Watch")
+        summit.title = "Glistening Summit  ·  " + m.summitState.rawValue
         state.title = "Privacy Watch  ·  " + m.status
         dns.title = m.current == nil ? "Waiting for scan" : "Last Sift check  ·  " + m.protection.rawValue
         item.button?.toolTip = state.title + "\n" + dns.title
