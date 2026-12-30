@@ -2,6 +2,8 @@ import Foundation
 import Combine
 
 struct Totals: Codable {
+    let patterns: Int
+    let evidence: [UInt64]
     let count, missing, skipped, pixels, scripts, summit, reports, schedules: Int
     let latest, latest_sum, latest_script: Int64
     let pixel_dates, summit_dates: [Int64]
@@ -62,6 +64,9 @@ struct Record: Identifiable, Codable {
     let protection: Protection
     let pixels, code, files, missing, skipped: Int
     var summitState: SummitState?
+    var packageProbe: Bool?
+    var cacheProbes: Int?
+    var newScripts: Int?
     var claudeVersion: String?
     var id: Date { date }
     init(_ s: Snapshot, _ p: Protection) {
@@ -202,6 +207,9 @@ final class Monitor: ObservableObject {
                 var row = Record(snap,result)
                 row.summitState = self.summitState
                 row.claudeVersion = self.package.version
+                row.packageProbe = self.package.markers == nil ? nil : self.package.pattern
+                row.cacheProbes = snap.totals.patterns
+                if !self.testing { row.newScripts = self.alerts.cache(snap.totals.evidence) }
                 self.history.insert(row,at:0)
                 if self.history.count > 1440 { self.history.removeLast() }
                 if !self.testing { self.persist() }; self.busy = false; self.schedule(); self.onChange?()

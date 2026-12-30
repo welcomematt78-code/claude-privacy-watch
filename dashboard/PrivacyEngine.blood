@@ -6,6 +6,8 @@ struct Hit {
     pixel: bool = false,
     script: bool = false,
     summit: bool = false,
+    pattern: bool = false,
+    evidence: u64 = 0,
     reporter: bool = false,
     schedule: bool = false,
     skipped: bool = false,
@@ -15,10 +17,42 @@ fn has(data: [u8], word: str) -> bool {
     std.bytes.find(data, 0, data.len(), word) < data.len()
 }
 
+// Look near a graphics or audio probe, not across an entire script bundle.
+fn similar(data: [u8]) -> bool {
+    for anchor in ["UNMASKED_RENDERER_WEBGL", "WEBGL_debug_renderer_info", "OfflineAudioContext", "toDataURL", "getImageData"] {
+        let pos: u64 = 0
+        while pos < data.len() {
+            let at = std.bytes.find(data, pos, data.len(), anchor)
+            if at >= data.len() { break }
+            let start = if at > 4096 { at - 4096 } else { 0 }
+            let w = data[start..std.num.min(data.len(), at + 4096)]
+            let gpu = has(w,"UNMASKED_RENDERER_WEBGL") || has(w,"WEBGL_debug_renderer_info")
+            let canvas = has(w,"toDataURL") || has(w,"getImageData")
+            let audio = has(w,"OfflineAudioContext") && has(w,"startRendering")
+            let device = has(w,"hardwareConcurrency") || has(w,"deviceMemory") || has(w,"getHighEntropyValues")
+            let report = has(w,"sendBeacon") || has(w,"fetch(") || has(w,"XMLHttpRequest") || has(w,".post(") || has(w,"browser_report") || has(w,"device_check_token")
+            if (gpu && canvas && (device || report)) || (audio && (gpu || canvas) && (device || report)) ||
+                (device && report && (gpu || canvas || audio)) { return true }
+            pos = at + 1
+        }
+    }
+    false
+}
+
+// Non-security checksum for deduplication of matching public script bodies only.
+fn evidence_id(data: [u8]) -> u64 {
+    let value: u64 = 1
+    for byte in data { value = (value * 257 + byte.to_u64()) % 36028797018963913u64 }
+    value
+}
+
 fn code(data: [u8]) -> Hit {
-    let summit = has(data, "glistening_summit") || has(data, "glisteningSummit")
+    let summit = has(data, "glistening_summit") || has(data, "glisteningSummit") ||
+        has(data,"Glistening Summit") || has(data,"SendBrowserReport")
+    let pattern = similar(data)
     Hit {
-        summit,
+        summit, pattern,
+        evidence: if summit || pattern { evidence_id(data) } else { 0 },
         reporter: summit && has(data, "device_check_token") && has(data, "browser_report"),
         script: has(data, "s-122.js") && has(data, "_sift"),
     }
@@ -80,7 +114,7 @@ fn classify(key: [u8], body: [u8], meta: [u8]) -> Hit needs { Compression } {
     }
     if (base.starts_with("1/0/https://assets-proxy.anthropic.com/") ||
         base.starts_with("1/0/https://claude.ai/") ||
-        base.starts_with("1/0/https://assets.claude.ai/")) && base.ends_with(".js") {
+        base.starts_with("1/0/https://assets.claude.ai/")) && (base.ends_with(".js") || base.ends_with(".mjs") || has(meta,"application/javascript") || has(meta,"text/javascript")) {
         return decode(body, meta)
     }
     Hit {}
@@ -140,6 +174,7 @@ struct Memo { changed: i64, inode: u64, hit: Hit }
 struct Totals {
     count: u64 = 0, missing: u64 = 0, skipped: u64 = 0, pixels: u64 = 0,
     scripts: u64 = 0, summit: u64 = 0, reports: u64 = 0, schedules: u64 = 0,
+    patterns: u64 = 0, evidence: Vec<u64> = [],
     pixel_dates: Vec<i64> = [], summit_dates: Vec<i64> = [],
     latest: i64 = 0, latest_sum: i64 = 0, latest_script: i64 = 0,
 }
@@ -161,6 +196,8 @@ fn tally(mut r: Totals, hit: Hit, at: i64) {
         if r.summit_dates.len() < 2048 { r.summit_dates.push(at) }
         if at > r.latest_sum { r.latest_sum = at }
     }
+    if hit.pattern { r.patterns += 1 }
+    if (hit.pattern || hit.summit) && r.evidence.len() < 2048 { r.evidence.push(hit.evidence) }
     if hit.reporter { r.reports += 1 }
     if hit.schedule { r.schedules += 1 }
 }
@@ -298,3 +335,21 @@ test "pixel evidence requires a specific origin, response and size" {
     }
 }
 
+
+test "unnamed combinations in cached remote scripts" {
+    provide { Compression } {
+        let sample = "const xyz = navigator.deviceMemory;canvas.toDataURL();navigator.sendBeacon()"
+        let key = "1/0/https://assets.claude.ai/build/xyz.mjs?v=2"
+        let compressed = std.compress.gzip.compress(sample)
+        let match1 = classify(key, compressed, "HTTP/1.1 200 content-encoding:gzip")
+        assert match1.pattern && !match1.summit
+        assert match1.evidence == code(sample).evidence
+        assert !classify("1/0/https://example.org/xyz.js", sample, "").pattern
+        assert classify("1/0/https://claude.ai/chunk", sample, "text/javascript").pattern
+        assert code("hardwareConcurrency WEBGL_debug_renderer_info getImageData").pattern
+        assert code("OfflineAudioContext startRendering deviceMemory fetch(").pattern
+        assert !code("hardwareConcurrency fetch(").pattern
+        assert !code("getImageData toDataURL fetch(").pattern
+        assert !code("WEBGL_debug_renderer_info hardwareConcurrency").pattern
+    }
+}

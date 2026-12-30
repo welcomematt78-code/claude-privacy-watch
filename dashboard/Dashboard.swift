@@ -93,6 +93,19 @@ struct Dashboard: View {
             }
             Text("Claude " + m.package.version + "  ·  " + summary(state))
                 .foregroundStyle(slate).fixedSize(horizontal:false,vertical:true)
+            Divider()
+            HStack {
+                Label("Possible fingerprinting",systemImage:"fingerprint").font(.headline)
+                Spacer()
+                Text(m.package.markers == nil ? "App unavailable" : m.package.pattern ? "Installed match" : "No installed match")
+                    .foregroundStyle(m.package.markers == nil || m.package.pattern ? amber : ocean)
+                Text("·  Cached files  " + (m.current.map { String($0.totals.patterns) } ?? "—"))
+            }
+            Text("Nearby graphics, audio, device or reporting calls can have legitimate uses. A match does not show that code ran.")
+                .font(.caption).foregroundStyle(slate).fixedSize(horizontal:false,vertical:true)
+            if let event = m.history.first(where:{ ($0.newScripts ?? 0) > 0 }) {
+                Text("Last new cache matches  ·  \(event.newScripts ?? 0)  ·  " + event.date.formatted()).foregroundStyle(amber)
+            }
         }.panel()
     }
     func summary(_ state:SummitState) -> String {
@@ -141,7 +154,7 @@ struct Dashboard: View {
                         .background(.white.opacity(0.12),in:RoundedRectangle(cornerRadius:8))
                 }.buttonStyle(.plain).padding(.top,4)
             }.padding(15).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:14))
-            Label("Local only  •  v1.2.0",systemImage:"lock.fill").font(.system(size:11)).foregroundStyle(.white.opacity(0.7)).padding([.top,.leading],10)
+            Label("Local only  •  v1.3.0",systemImage:"lock.fill").font(.system(size:11)).foregroundStyle(.white.opacity(0.7)).padding([.top,.leading],10)
         }.padding(.horizontal,14).padding(.top,53).padding(.bottom,24).frame(width:200)
         .foregroundStyle(.white).background(LinearGradient(colors:[ink,Color(red:0.04,green:0.12,blue:0.18)],startPoint:.top,endPoint:.bottom))
     }
@@ -198,11 +211,13 @@ struct Dashboard: View {
                 TableColumn("Pixels") { Text($0.pixels.formatted()) }.width(48)
                 TableColumn("Cache") { Text($0.code.formatted()) }.width(45)
                 TableColumn("Summit") { r in Text(r.summitState?.rawValue ?? "Legacy").help(r.claudeVersion ?? "Cache only") }.width(83)
-                TableColumn("Files") { Text($0.files.formatted()) }.width(60)
+                TableColumn("Probes") { r in
+                    Text(r.cacheProbes.map { (r.packageProbe == true ? "App + " : r.packageProbe == nil ? "? + " : "") + String($0) } ?? "—")
+                }.width(72)
                 TableColumn("Skipped") { Text($0.skipped.formatted()) }.width(55)
                 TableColumn("Missing") { Text($0.missing.formatted()) }.width(55)
             }.overlay { if m.history.isEmpty { Text("No saved scans yet").foregroundStyle(slate) } }
-            Text("Cache counts Summit files. Legacy rows predate app checks. Hover over a status for the Claude version.").foregroundStyle(slate)
+            Text("Probes shows installed matches (App) and cached file counts. ? means unavailable. Cache counts Summit files.").foregroundStyle(slate)
         }.panel()
     }
     var guide: some View {
@@ -210,10 +225,11 @@ struct Dashboard: View {
             VStack(alignment:.leading,spacing:20) {
                 note("Using the dashboard","Scans run about once a minute while this app is running. Close the window to keep the menu bar shield active. Click the shield to reopen or pause. Quit stops monitoring. Pausing or quitting leaves your existing DNS settings unchanged.")
                 note("Sift and the DNS check","Verified means both marked hosts entries are in place and macOS returned only the expected IPv4 and IPv6 sink addresses for s-cdn.anthropic.com at the last check. Other hosts, alternate resolvers and existing connections may still work. Rule installed means resolution was inconclusive. The dashboard never edits DNS or tests a remote connection.")
+                note("Possible fingerprinting","The scanner looks for clusters of three signals within about 4 KB of a graphics or audio probe. It checks installed archives and supported cached scripts. The first cache scan establishes a baseline. Later scans alert on previously unseen matching content, even without a Claude update. The installed pattern alerts once per affected version and resets after a clear check. Ordinary rendering or compatibility tests can match. Uncached, obfuscated or split code may be missed.")
                 note("Glistening Summit alerts","We check app.asar and ion-dist.asar in /Applications/Claude.app at startup and after changes. Detected means a known name appears in the installed files. Historical means only cached or stored traces were found, regardless of age. Renamed, compressed or remotely loaded code may go undetected. Alerts fire once per affected version and reset after a clear app check. Enable banners in System Settings → Notifications → Claude Privacy Watch or use the built-in dialog.")
                 note("Reading the indicators","Pixels are cached successful 1×1 GIF responses. Scripts include loaders. Glistening Summit counts code references. Reporting code is a subset, and schedule traces are storage files that may contain deleted keys. These indicators alone cannot establish execution, spyware, outgoing traffic or what a server received.")
                 note("Scope and limitations","The Blood engine reads Claude Desktop’s HTTP cache, shared dictionary and local storage. Missing folders, unsupported formats, incomplete records and the 8 MiB size limit affect coverage. Cache eviction can reduce counts. Dates reflect file changes in local time. The chart uses up to 2,048 matches per series.")
-                note("Data stays on this Mac","History keeps up to 1,440 summaries in app preferences. Use Scan history to clear them. No URLs from the cache, message contents or account identifiers are saved. This independent utility is unaffiliated with Anthropic and Sift.")
+                note("Data stays on this Mac","History keeps up to 1,440 summaries in app preferences. Use Scan history to clear them. Local checksums prevent duplicate script alerts. No URLs from the cache, message contents or account identifiers are saved. This independent utility is unaffiliated with Anthropic and Sift.")
             }.panel().padding(2)
         }
     }

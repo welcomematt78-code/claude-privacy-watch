@@ -10,6 +10,7 @@ enum SummitState: String, Codable {
 }
 
 struct PackageResult {
+    var pattern = false
     var version = "Unknown"
     var markers: [String]? = nil
     func state(traces: Int, complete: Bool) -> SummitState {
@@ -20,6 +21,39 @@ struct PackageResult {
     }
     var alertKey: String? { markers?.isEmpty == false ? version : nil }
     func shouldAlert(previous: String?) -> Bool { alertKey != nil && previous != alertKey }
+}
+
+// Mirror the cache worker's proximity rule. No script text leaves the scanner.
+enum Probe {
+    static func matches(_ data: Data) -> Bool {
+        for anchor in ["UNMASKED_RENDERER_WEBGL","WEBGL_debug_renderer_info","OfflineAudioContext","toDataURL","getImageData"] {
+            var offset = data.startIndex
+            while offset < data.endIndex, let hit = data.range(of: Data(anchor.utf8),in:offset..<data.endIndex) {
+                offset = hit.upperBound
+                let w = data[max(data.startIndex,hit.lowerBound-4096)..<min(data.endIndex,hit.lowerBound+4096)]
+                func has(_ token:String) -> Bool { w.range(of:Data(token.utf8)) != nil }
+                let gpu = has("UNMASKED_RENDERER_WEBGL") || has("WEBGL_debug_renderer_info")
+                let canvas = has("toDataURL") || has("getImageData")
+                let audio = has("OfflineAudioContext") && has("startRendering")
+                let device = has("hardwareConcurrency") || has("deviceMemory") || has("getHighEntropyValues")
+                let report = ["sendBeacon","fetch(","XMLHttpRequest",".post(","browser_report","device_check_token"].contains(where:has)
+                if (gpu && canvas && (device || report)) || (audio && (gpu || canvas) && (device || report)) ||
+                    (device && report && (gpu || canvas || audio)) { return true }
+            }
+        }
+        return false
+    }
+}
+
+struct ScriptBaseline {
+    var known: [String]?
+    mutating func update(_ ids:[UInt64]) -> Int {
+        let old = Set(known ?? [])
+        let now = Set(ids.map { String($0) })
+        let count = known == nil ? 0 : now.subtracting(old).count
+        known = Array((now.sorted() + (known ?? []).filter { !now.contains($0) }).prefix(8192))
+        return count
+    }
 }
 
 // Use on a single serial queue. Rescan on replacement, edits or a version change.
@@ -43,6 +77,7 @@ final class PackageReader {
             let dict = try PropertyListSerialization.propertyList(from:Data(contentsOf:info),format:nil) as? [String:Any]
             guard let version = dict?["CFBundleShortVersionString"] as? String, !version.isEmpty else { return PackageResult() }
             var hits = Set<String>()
+            var pattern = false
             for file in files {
                 let reader = try FileHandle(forReadingFrom:file)
                 defer { try? reader.close() }
@@ -52,12 +87,13 @@ final class PackageReader {
                     for p in PackageReader.patterns where !hits.contains(p) {
                         if tail.range(of:Data(p.utf8)) != nil { hits.insert(p) }
                     }
-                    tail = Data(tail.suffix(64))
+                    if !pattern { pattern = Probe.matches(tail) }
+                    tail = Data(tail.suffix(8192))
                 }
             }
             guard try identity() == id else { return PackageResult() }
             lastID = id
-            last = PackageResult(version:version,markers:hits.sorted())
+            last = PackageResult(pattern:pattern,version:version,markers:hits.sorted())
             return last
         } catch { return PackageResult() }
     }
@@ -67,6 +103,20 @@ final class SummitAlerts: NSObject, UNUserNotificationCenterDelegate {
     private let key = "SummitAlertVersion.v2"
     var changed: ((String)->Void)?
     private var pending: PackageResult?
+    private var queued: [(String,String,String)] = []
+    private let patternKey = "ProbeVersion.v1"
+    private let baselineKey = "ProbeScripts.v1"
+    func cache(_ ids:[UInt64]) -> Int {
+        let prefs = UserDefaults.standard
+        let old = prefs.stringArray(forKey:baselineKey)
+        var baseline = ScriptBaseline(known:old)
+        let added = baseline.update(ids)
+        if old != baseline.known { prefs.set(baseline.known,forKey:baselineKey) }
+        if added > 0 {
+            notify("scripts", "New cached code indicators", "New matches in Claude’s cache: \(added). Known markers or possible fingerprinting code were found. Execution is unconfirmed.")
+        }
+        return added
+    }
     private var allowed: Bool?
     func start() {
         let center = UNUserNotificationCenter.current()
@@ -78,6 +128,9 @@ final class SummitAlerts: NSObject, UNUserNotificationCenterDelegate {
             let enabled = settings.authorizationStatus == .authorized && settings.alertSetting == .enabled
             DispatchQueue.main.async {
                 self?.allowed = enabled
+                let waiting = self?.queued ?? []
+                self?.queued.removeAll()
+                for (id,title,body) in waiting { self?.notify(id,title,body) }
                 self?.changed?(enabled ? "Mac notifications on" : "App alerts only")
                 if let value = self?.pending { self?.accept(value) }
             }
@@ -87,11 +140,21 @@ final class SummitAlerts: NSObject, UNUserNotificationCenterDelegate {
         guard result.markers != nil else { return }
         pending = nil
         let prefs = UserDefaults.standard
+        if !result.pattern { prefs.removeObject(forKey:patternKey) }
+        else if prefs.string(forKey:patternKey) != result.version {
+            prefs.set(result.version,forKey:patternKey)
+            notify("probe-"+result.version,"Possible fingerprinting code in Claude","Claude \(result.version) contains a cluster of device or rendering probes. Review Privacy Watch. This finding does not establish tracking.")
+        }
         guard let version = result.alertKey else { prefs.removeObject(forKey:key); return }
         guard result.shouldAlert(previous:prefs.string(forKey:key)) else { return }
-        guard let allowed else { pending = result; return }
+        guard allowed != nil else { pending = result; return }
         let title = "Glistening Summit indicators detected"
         let body = "Claude \(version) contains a known code marker. This does not confirm execution. Review Privacy Watch."
+        prefs.set(version,forKey:key)
+        notify("summit-"+version,title,body)
+    }
+    private func notify(_ id:String,_ title:String,_ body:String) {
+        guard let allowed else { queued.append((id,title,body)); return }
         let fallback = {
             let alert = NSAlert()
             alert.messageText = title
@@ -99,11 +162,10 @@ final class SummitAlerts: NSObject, UNUserNotificationCenterDelegate {
             NSApp.activate(ignoringOtherApps:true)
             alert.runModal()
         }
-        prefs.set(version,forKey:key)
         if !allowed { DispatchQueue.main.async { fallback() }; return }
         let content = UNMutableNotificationContent()
         content.title = title; content.body = body; content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:"summit-"+version,content:content,trigger:nil)) { error in
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier:id,content:content,trigger:nil)) { error in
             if error != nil { DispatchQueue.main.async { fallback() } }
         }
     }

@@ -4,14 +4,22 @@ A standalone dashboard with a Blood scanner and native SwiftUI window. Independe
 
 ## Run
 
-Use the supplied version 1.2.0 archive on Apple Silicon with macOS 15 or later. Unzip it, copy Claude Privacy Watch to Applications and open it. This build is ad hoc signed and has no Apple notarization. If macOS blocks the downloaded app, review the code and build locally. No administrator password, separate CLI process or Blood installation is required to run the app.
+Use the supplied version 1.3.0 archive on Apple Silicon with macOS 15 or later. Unzip it, copy Claude Privacy Watch to Applications and open it. This build is ad hoc signed and has no Apple notarization. If macOS blocks the downloaded app, review the code and build locally. No administrator password, separate CLI process or Blood installation is required to run the app.
 
 - **Overview** displays the last local resolver check, historical cache indicators and seven days of file modification dates. Choose **Scan now** to refresh.
 - **Scan history** keeps the last 1,440 local summaries and lets you clear them. Repeated counts may represent the same files.
 - **How it works** explains the indicators and coverage limits.
 - Closing the window leaves the shield in the menu bar. Use it to reopen, pause or quit. Scans run roughly once a minute while awake. Launch the app again after logging in. No login item is installed.
 
-## Glistening Summit in 1.2.0
+## Possible fingerprinting in 1.3.0
+
+The dashboard checks for nearby combinations of at least three types of code involving graphics readback, audio rendering, device properties and reporting. It looks within roughly 4 KiB on either side of a graphics or audio marker. This works without a particular project name. Legitimate graphics, performance testing or adjacent unrelated code can match. Code that is hidden, split across files, native, or never cached may escape detection.
+
+- **Installed** checks the two Claude archives described below. A new match alerts once per affected version. A clear scan resets this alert.
+- **Cached files** counts matching scripts or dictionary records. The first scan establishes a baseline. Each later scan groups previously unseen matching content into one alert, even without a Claude update. This includes known Summit names as well as possible fingerprinting. Cache changes can reflect old content being reloaded. The scanner does not intercept traffic or determine who wrote or ran code.
+- **Coverage** includes selected Chromium v5 JavaScript responses from claude.ai, assets.claude.ai and assets-proxy.anthropic.com, plus local shared dictionary records. The scanner handles plain data and supported gzip, Brotli and Zstandard responses. It tracks up to 2,048 matches per scan and retains up to 8,192 non-security checksums locally for deduplication, separately from history. Checksums can collide. An updated bundle containing an unchanged match can alert again.
+
+## Glistening Summit in 1.3.0
 
 The app checks /Applications/Claude.app at startup and once a minute while awake and monitoring. It rereads app.asar and ion-dist.asar when the files or Info.plist change. The four exact names checked are glistening_summit, glisteningSummit, Glistening Summit and SendBrowserReport.
 
@@ -29,7 +37,7 @@ The dashboard is read-only with respect to Claude, network settings and the host
 
 Sift pixel counts are cached matching responses. Glistening Summit is monitor-only. Its code markers and possible schedule remnants do not establish execution. No live traffic, blocked request counts, message contents or server-side processing can be inferred from these totals.
 
-The scanner checks the current user's Claude Desktop HTTP cache, shared dictionary and local storage under Library/Application Support/Claude. It reads selected Chromium records, skips files larger than 8 MiB and limits decompression to 8 MiB. Profile differences, unsupported formats, inaccessible folders and eviction affect results. The chart uses up to 2,048 file times per series. The app stores only summary counts, check status and scan times in local preferences. No telemetry or remote logging is included.
+The scanner checks the current user's Claude Desktop HTTP cache, shared dictionary and local storage under Library/Application Support/Claude. It reads selected Chromium records, skips files larger than 8 MiB and limits decompression to 8 MiB. Profile differences, unsupported formats, inaccessible folders and eviction affect results. The chart uses up to 2,048 file times per series. The app stores summary counts, check status, versions, deduplication checksums and scan times in local preferences. No telemetry or remote logging is included.
 
 ## Build from this directory
 
