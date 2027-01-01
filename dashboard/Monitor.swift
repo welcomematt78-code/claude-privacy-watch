@@ -1,5 +1,7 @@
 import Foundation
 import Combine
+import AppKit
+import UniformTypeIdentifiers
 
 struct Totals: Codable {
     let patterns: Int
@@ -64,6 +66,7 @@ struct Record: Identifiable, Codable {
     let protection: Protection
     let pixels, code, files, missing, skipped: Int
     var summitState: SummitState?
+    var finch: Bool?
     var packageProbe: Bool?
     var cacheProbes: Int?
     var newScripts: Int?
@@ -88,6 +91,25 @@ final class Monitor: ObservableObject {
     @Published var tab = 0
     @Published var package = PackageResult()
     @Published var alertMode = "Checking notifications…"
+    @Published var installs:[String] = []
+    @Published var archiveStatus = "Preparing archive…"
+    private let archive = Evidence()
+    private var importedVersion:String?
+    func exportReport() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.nameFieldStringValue = "Privacy-Watch.csv"
+        panel.message = "Includes scan times, counts, versions and update times. Review before sharing."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        queue.async {
+            do {
+                try self.archive.export(url)
+                DispatchQueue.main.async { self.archiveStatus = "Redacted CSV saved" }
+            } catch {
+                DispatchQueue.main.async { self.archiveStatus = "Export failed. Check the archive or destination." }
+            }
+        }
+    }
     let alerts = SummitAlerts()
     private let reader = PackageReader()
     private let queue = DispatchQueue(label:"PrivacyWatch.package",qos:.utility)
@@ -118,6 +140,11 @@ final class Monitor: ObservableObject {
         if let data = UserDefaults.standard.data(forKey:key),
             let entries = try? JSONDecoder().decode([Record].self, from:data) {
             history = Array(entries.prefix(1440))
+        }
+        let recent = history
+        queue.async {
+            do { try self.archive.setup(recent) }
+            catch { DispatchQueue.main.async { self.issue = "Archive setup failed" } }
         }
         scan()
     }
@@ -171,6 +198,13 @@ final class Monitor: ObservableObject {
         queue.async { [weak self] in
             guard let self else { return }
             let package = self.reader.read()
+            if !self.testing && self.importedVersion != package.version {
+                do {
+                    let events = try self.archive.importLogs()
+                    self.importedVersion = package.version
+                    DispatchQueue.main.async { self.installs = events }
+                } catch { DispatchQueue.main.async { self.archiveStatus = "Update import failed" } }
+            }
             DispatchQueue.main.async {
                 guard !self.paused else { return }
                 self.package = package
@@ -205,6 +239,7 @@ final class Monitor: ObservableObject {
                 self.timeout?.invalidate(); self.current = snap; self.protection = result
                 self.issue = snap.totals.missing == 3 ? "Claude Desktop cache unavailable. Check that Claude has run on this Mac." : nil
                 var row = Record(snap,result)
+                row.finch = self.package.finch
                 row.summitState = self.summitState
                 row.claudeVersion = self.package.version
                 row.packageProbe = self.package.markers == nil ? nil : self.package.pattern
@@ -212,12 +247,41 @@ final class Monitor: ObservableObject {
                 if !self.testing { row.newScripts = self.alerts.cache(snap.totals.evidence) }
                 self.history.insert(row,at:0)
                 if self.history.count > 1440 { self.history.removeLast() }
-                if !self.testing { self.persist() }; self.busy = false; self.schedule(); self.onChange?()
+                if !self.testing {
+                    self.persist()
+                    let saved = row
+                    self.queue.async {
+                        do {
+                            try self.archive.append(saved)
+                            DispatchQueue.main.async {
+                                if self.archiveStatus == "Preparing archive…" { self.archiveStatus = "Archiving locally" }
+                            }
+                        } catch { DispatchQueue.main.async {
+                            self.archiveStatus = "Archive write failed"
+                            self.issue = self.archiveStatus
+                        } }
+                    }
+                }; self.busy = false; self.schedule(); self.onChange?()
             }
         }
     }
     private func persist() {
         if let data = try? JSONEncoder().encode(history) { UserDefaults.standard.set(data,forKey:key) }
     }
-    func clearHistory() { history.removeAll(); UserDefaults.standard.removeObject(forKey:key) }
+    func clearHistory() {
+        history.removeAll()
+        UserDefaults.standard.removeObject(forKey:key)
+        installs = []
+        queue.async {
+            do {
+                let fm = FileManager.default
+                for url in try fm.contentsOfDirectory(at:self.archive.root,includingPropertiesForKeys:nil)
+                    where url.lastPathComponent.wholeMatch(of:/(legacy|updates|[0-9]{4}-[0-9]{2}-[0-9]{2})\.csv/) != nil {
+                    try fm.removeItem(at:url)
+                }
+                try self.archive.setup([])
+                DispatchQueue.main.async { self.archiveStatus = "Archive cleared" }
+            } catch { DispatchQueue.main.async { self.archiveStatus = "Could not clear all archive files" } }
+        }
+    }
 }

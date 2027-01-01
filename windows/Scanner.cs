@@ -18,6 +18,8 @@ public sealed class Scan {
     public string DNS {get;set;}="Unavailable";
     public bool Available {get;set;}
     public bool Installed {get;set;}
+    public bool? Finch {get;set;}
+    public string FinchStatus=>Finch==null?"Unknown":Finch.Value?"Detected":"No match";
     public bool Probe {get;set;}
     public int Files {get;set;}
     public int Skipped {get;set;}
@@ -34,17 +36,22 @@ public sealed class Scan {
     public DateTime? LastScript {get;set;}
     public string Summit => Installed ? "Detected" : !Available ? "Unavailable" : Code+Schedules>0 ? "Historical" : Missing+Skipped>0 ? "Incomplete" : "No match";
     public string Fingerprint => Probe ? "Installed match" : !Available ? "Unavailable" : Patterns>0 ? "Cache only" : "No match";
-    public bool Review => Installed||Probe||!Available||Missing>0||New>0||DNS!="Block verified";
-    public string Summary => $"{At:g}   •   Claude {Version}\nSift DNS: {DNS}   •   Summit: {Summit}   •   Fingerprinting: {Fingerprint}\nPixels: {Pixels}   •   Summit files: {Code}   •   Cached probes: {Patterns}   •   New scripts: {New}\nFiles: {Files:N0}   •   Skipped: {Skipped}   •   Missing folders: {Missing}";
+    public bool Review => Finch==true||Installed||Probe||!Available||Missing>0||New>0||DNS!="Block verified";
+    public string Summary => $"{At:g}   •   Claude {Version}   •   Finch: {FinchStatus}\nSift DNS: {DNS}   •   Summit: {Summit}   •   Fingerprinting: {Fingerprint}\nPixels: {Pixels}   •   Summit files: {Code}   •   Cached probes: {Patterns}   •   New scripts: {New}\nFiles: {Files:N0}   •   Skipped: {Skipped}   •   Missing folders: {Missing}";
 }
 public sealed class State {
     public List<Scan> History {get;set;}=new();
     public List<string>? Known {get;set;}
     public string? NamedVersion {get;set;}
+    public string? FinchVersion {get;set;}
     public string? ProbeVersion {get;set;}
     public string Record(Result result) {
         var s=result.Row;
         var alerts=new List<string>();
+        if(s.Finch==true && FinchVersion!=s.Version) {
+            alerts.Add("Umber Finch indicator in Claude "+s.Version);
+            FinchVersion=s.Version;
+        } else if(s.Finch==false) FinchVersion=null;
         if(s.Available) {
             if(s.Installed && NamedVersion!=s.Version) alerts.Add("Summit markers in Claude "+s.Version);
             if(s.Probe && ProbeVersion!=s.Version) alerts.Add("Possible fingerprinting in Claude "+s.Version);
@@ -155,29 +162,31 @@ public class Scanner {
     record Memo(long Size,long Stamp,Hit Value);
     Dictionary<string,Memo> memo=new();
     string? lastPackage;
-    bool lastNamed,lastProbe;
+    bool lastNamed,lastProbe,lastFinch;
     static FileStream Open(string path)=>new(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
     static string Identity(string[] paths)=>string.Join("|",paths.Select(p=>{var f=new FileInfo(p);if(f.Length<=0)throw new IOException();return p+":"+f.Length+":"+f.LastWriteTimeUtc.Ticks;}));
     void Package(Scan row,string folder,CancellationToken token){
+        if(File.Exists(Path.Combine(folder,"umber-finch.bin")))row.Finch=true;
         string[] paths={Path.Combine(folder,"app.asar"),Path.Combine(folder,"ion-dist.asar")};
         try{
             string id=Identity(paths);
             if(lastPackage!=id){
-                bool named=false,probe=false;
+                bool named=false,probe=false,finch=false;
                 byte[] buffer=new byte[1048576];
                 foreach(var path in paths){
                     using var stream=Open(path);string tail="";int size;
                     while((size=stream.Read(buffer))>0){
                         token.ThrowIfCancellationRequested();
                         var s=tail+Encoding.Latin1.GetString(buffer,0,size);
+                        finch=finch||s.Contains("umber-finch")||s.Contains("umber_finch")||s.Contains("Umber Finch")||s.Contains("umberFinch");
                         named=named||Names.Any(s.Contains);probe=probe||Similar(s);
                         tail=s[Math.Max(0,s.Length-8192)..];
                     }
                 }
                 if(Identity(paths)!=id)return;
-                lastNamed=named;lastProbe=probe;lastPackage=id;
+                lastFinch=finch;lastNamed=named;lastProbe=probe;lastPackage=id;
             }
-            row.Installed=lastNamed;row.Probe=lastProbe;row.Available=true;
+            row.Finch=row.Finch==true||lastFinch;row.Installed=lastNamed;row.Probe=lastProbe;row.Available=true;
         }catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
     }
     static Hit Read(FileInfo f,int kind){

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
-build="$PWD/build"
+build="${BUILD_DIR:-$PWD/build}"
 app="$build/Claude Privacy Watch.app"
 if [[ -e "$app" ]]; then
   echo "Move the previous app out of build before rebuilding." >&2
@@ -16,10 +16,10 @@ cp PrivacyEngine.blood "$build/engine/src/watch.blood"
   blood test --release
   blood build --release -o "$build/PrivacyEngine"
 )
-flags=(-swift-version 5 -module-cache-path "$build/modules" -target arm64-apple-macos15.0 -file-prefix-map "$PWD"=.)
+flags=(-swift-version 5 -enable-bare-slash-regex -module-cache-path "$build/modules" -target arm64-apple-macos15.0 -file-prefix-map "$PWD"=.)
 swiftc "${flags[@]}" Icon.swift -o "$build/draw-icon"
 "$build/draw-icon" "$build/Watch.iconset" "$build/Watch.icns"
-swiftc "${flags[@]}" -O -parse-as-library Application.swift Monitor.swift Summit.swift Dashboard.swift -o "$build/PrivacyWatch"
+swiftc "${flags[@]}" -O -parse-as-library Application.swift Monitor.swift Evidence.swift Summit.swift Dashboard.swift -o "$build/PrivacyWatch"
 mkdir -p "$app/Contents"/{MacOS,Resources/Notices,Helpers}
 cp Info.plist "$app/Contents/"
 cp "$build/PrivacyWatch" "$app/Contents/MacOS/"

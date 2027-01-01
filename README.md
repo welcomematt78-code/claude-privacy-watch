@@ -8,16 +8,20 @@ Did a Claude Desktop update change what’s installed, or are you seeing an olde
 
 *Mac dashboard with fictional scan data. The Windows preview has its own desktop layout.*
 
-## Desktop apps · 1.5.0 (build 150)
+## Desktop apps · 1.6.0 (build 160)
 
 | Platform | Download | Help |
 | --- | --- | --- |
-| Windows 10 and 11 · x64 preview | [Windows ZIP](https://github.com/welcomematt78-code/claude-privacy-watch/releases/download/v1.5.0/Claude-Privacy-Watch-1.5.0-Windows-x64-preview.zip) | [Setup and controls](windows/README.md) |
-| macOS 15+ · Apple Silicon | [macOS ZIP](https://github.com/welcomematt78-code/claude-privacy-watch/releases/download/v1.5.0/Claude-Privacy-Watch-1.5.0-macOS-arm64.zip) | [Setup and controls](dashboard/README.md) |
+| Windows 10 and 11 · x64 preview | [Windows ZIP](https://github.com/welcomematt78-code/claude-privacy-watch/releases/download/v1.6.0/Claude-Privacy-Watch-1.6.0-Windows-x64-preview.zip) | [Setup and controls](windows/README.md) |
+| macOS 15+ · Apple Silicon | [macOS ZIP](https://github.com/welcomematt78-code/claude-privacy-watch/releases/download/v1.6.0/Claude-Privacy-Watch-1.6.0-macOS-arm64.zip) | [Setup and controls](dashboard/README.md) |
 
-Check the [release notes and SHA-256 checksums](https://github.com/welcomematt78-code/claude-privacy-watch/releases/tag/v1.5.0). Windows is unsigned and cross-compiled. The Windows scanner passed tests, but Windows desktop integration has not been tested on a PC. The Mac application is ad hoc signed and not notarized.
+Check the [release notes and SHA-256 checksums](https://github.com/welcomematt78-code/claude-privacy-watch/releases/tag/v1.6.0). Windows is unsigned and cross-compiled. The Windows scanner passed tests, but Windows desktop integration has not been tested on a PC. The Mac application is ad hoc signed and not notarized.
 
 Both dashboards separate installed code from cached evidence, check for possible fingerprinting even if component names change and monitor a Sift host rule. A match cannot establish execution or transmission. Select a check to inspect its evidence, compare 7 or 14 days of cache changes and filter scan history. Each edition uses its platform’s own desktop controls and visual design.
+
+### New in 1.6
+
+Open **Scan history** for Umber Finch indicators, Claude update history and **Export redacted CSV**. Both apps now retain local summaries until cleared, including the available history from previous versions. The dashboard shows the latest 1,440. Exported reports omit account IDs, URLs, chat titles and raw logs. Review dates and versions before sharing. An installed version or code match cannot prove a device inspection. See the platform guides for archive locations, limits and deletion.
 
 ### Help test the Windows preview
 

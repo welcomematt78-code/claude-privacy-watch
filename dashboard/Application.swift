@@ -89,9 +89,10 @@ final class WatchDelegate: NSObject, NSApplicationDelegate {
         show(); m.start()
     }
     func update() {
-        let symbol = m.paused ? "pause.circle" : m.package.pattern || m.summitState == .current || m.summitState == .unknown || m.issue != nil || m.protection == .mismatch || m.protection == .conflict ? "exclamationmark.shield" : m.protection == .verified ? "checkmark.shield" : "shield"
+        let symbol = m.paused ? "pause.circle" : m.package.finch == true || m.package.pattern || m.summitState == .current || m.summitState == .unknown || m.issue != nil || m.protection == .mismatch || m.protection == .conflict ? "exclamationmark.shield" : m.protection == .verified ? "checkmark.shield" : "shield"
         item.button?.image = NSImage(systemSymbolName:symbol,accessibilityDescription:"Claude Privacy Watch")
         summit.title = "Glistening Summit  ·  " + m.summitState.rawValue
+        if m.package.finch == true { summit.title += "  ·  Umber Finch detected" }
         if m.package.pattern { summit.title += "  ·  Review probes" }
         state.title = "Privacy Watch  ·  " + m.status
         dns.title = m.current == nil ? "Waiting for scan" : "Last Sift check  ·  " + m.protection.rawValue

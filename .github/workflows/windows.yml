@@ -31,18 +31,3 @@ jobs:
         run: dotnet publish windows/PrivacyWatch.csproj -c Release -o "$env:RUNNER_TEMP/built"
       - name: Exercise the rebuilt dashboard on Windows
         run: ./windows/Test-Release.ps1 -Executable "$env:RUNNER_TEMP/built/PrivacyWatch.exe"
-      - name: Verify and test the actual 1.5.0 preview download
-        run: |
-          [xml]$project = Get-Content -Raw windows/PrivacyWatch.csproj
-          if ($project.Project.PropertyGroup.FileVersion -ne '1.5.0.150') {
-            Write-Output 'This release check only applies to build 150.'
-            exit 0
-          }
-          $zip = Join-Path $env:RUNNER_TEMP 'preview.zip'
-          $dest = Join-Path $env:RUNNER_TEMP 'preview'
-          Invoke-WebRequest -Uri 'https://github.com/welcomematt78-code/claude-privacy-watch/releases/download/v1.5.0/Claude-Privacy-Watch-1.5.0-Windows-x64-preview.zip' -OutFile $zip
-          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne 'e1b2adefb0b758bfc4f18bbc2ebc756409f5e02947ac021d0a071f1337cfe97f') {
-            throw 'Unexpected release checksum'
-          }
-          Expand-Archive -LiteralPath $zip -DestinationPath $dest
-          ./windows/Test-Release.ps1 -Executable "$dest/PrivacyWatch.exe"

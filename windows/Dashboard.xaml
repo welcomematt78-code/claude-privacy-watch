@@ -31,7 +31,7 @@
     <TextBlock x:Name="Mode" FontWeight="SemiBold" Foreground="#74E1DF"/>
     <TextBlock x:Name="Counter" Margin="0,5,0,15" Foreground="#C1CFE3" FontSize="12"/>
     <Button x:Name="PauseButton" Background="#223B60" BorderBrush="#395172" Foreground="White" HorizontalContentAlignment="Center"/>
-    <TextBlock Margin="0,21,0,0" Text="Windows   /   v1.5.0" Foreground="#B1C2DC" FontSize="12"/>
+    <TextBlock Margin="0,21,0,0" Text="Windows   /   v1.6.0" Foreground="#B1C2DC" FontSize="12"/>
    </StackPanel>
   </DockPanel>
   <Grid Grid.Column="1" Margin="27,20,27,14">

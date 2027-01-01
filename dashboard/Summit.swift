@@ -10,6 +10,7 @@ enum SummitState: String, Codable {
 }
 
 struct PackageResult {
+    var finch: Bool?
     var pattern = false
     var version = "Unknown"
     var markers: [String]? = nil
@@ -62,6 +63,7 @@ final class PackageReader {
     private var lastID = ""
     private var last = PackageResult()
     func read(_ root: URL = URL(fileURLWithPath:"/Applications/Claude.app/Contents")) -> PackageResult {
+        let bin = root.appendingPathComponent("Resources/umber-finch.bin")
         let info = root.appendingPathComponent("Info.plist")
         let files = ["app.asar","ion-dist.asar"].map { root.appendingPathComponent("Resources/" + $0) }
         func identity() throws -> String {
@@ -72,10 +74,12 @@ final class PackageReader {
             }.joined(separator:"/")
         }
         do {
-            let id = try identity()
+            let binary = FileManager.default.fileExists(atPath:bin.path)
+            let id = try identity() + String(binary)
             if id == lastID { return last }
             let dict = try PropertyListSerialization.propertyList(from:Data(contentsOf:info),format:nil) as? [String:Any]
             guard let version = dict?["CFBundleShortVersionString"] as? String, !version.isEmpty else { return PackageResult() }
+            var finch = binary
             var hits = Set<String>()
             var pattern = false
             for file in files {
@@ -87,15 +91,16 @@ final class PackageReader {
                     for p in PackageReader.patterns where !hits.contains(p) {
                         if tail.range(of:Data(p.utf8)) != nil { hits.insert(p) }
                     }
+                    if !finch { finch = ["umber-finch","umber_finch","Umber Finch","umberFinch"].contains { tail.range(of:Data($0.utf8)) != nil } }
                     if !pattern { pattern = Probe.matches(tail) }
                     tail = Data(tail.suffix(8192))
                 }
             }
-            guard try identity() == id else { return PackageResult() }
+            guard try identity() + String(FileManager.default.fileExists(atPath:bin.path)) == id else { return PackageResult() }
             lastID = id
-            last = PackageResult(pattern:pattern,version:version,markers:hits.sorted())
+            last = PackageResult(finch:finch,pattern:pattern,version:version,markers:hits.sorted())
             return last
-        } catch { return PackageResult() }
+        } catch { return PackageResult(finch:FileManager.default.fileExists(atPath:bin.path) ? true:nil) }
     }
 }
 
@@ -137,6 +142,11 @@ final class SummitAlerts: NSObject, UNUserNotificationCenterDelegate {
         }
     }
     func accept(_ result:PackageResult) {
+        let fk = "FinchAlertVersion.v1"
+        if result.finch == true && UserDefaults.standard.string(forKey:fk) != result.version {
+            UserDefaults.standard.set(result.version,forKey:fk)
+            notify("finch-"+result.version,"Umber Finch indicator","Claude Desktop contains a matching file or code reference. Execution is unconfirmed.")
+        } else if result.finch == false { UserDefaults.standard.removeObject(forKey:fk) }
         guard result.markers != nil else { return }
         pending = nil
         let prefs = UserDefaults.standard

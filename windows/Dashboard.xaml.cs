@@ -23,6 +23,8 @@ public partial class Dashboard:Window {
     readonly Forms.NotifyIcon tray=new();
     readonly DispatcherTimer clock=new(){Interval=TimeSpan.FromSeconds(1)};
     readonly Scanner scanner=new();
+    readonly Evidence archive=new(Path.Combine(Desktop.Data,"Evidence"));
+    string? imported;
     State state=new();
     Result? result;
     Scan S=>result?.Row??new Scan();
@@ -109,7 +111,13 @@ public partial class Dashboard:Window {
             next.Row.DNS=await Desktop.CheckDns();
             token.ThrowIfCancellationRequested();
             result=next;error="";
+            if(imported==null)archive.Setup(state.History);
             var alert=state.Record(next);
+            archive.Append(next.Row);
+            if(imported!=next.Row.Version){
+                archive.Import(Desktop.Profile());
+                imported=next.Row.Version;
+            }
             if(alert.Length>0){
                 notice=alert+"  •  Review findings in Scan history.";
                 tray.ShowBalloonTip(10000,"Privacy Watch  •  Review findings",alert,Forms.ToolTipIcon.Warning);
@@ -133,10 +141,10 @@ public partial class Dashboard:Window {
         if(tab==0)Overview();else if(tab==1)Findings();else if(tab==2)History();else if(tab==3)Guide();else Settings();
     }
     string Value(int i)=>result==null?"Waiting":i==0?S.DNS:i==1?S.Summit:S.Fingerprint;
-    string Headline()=>paused?"Monitoring paused":error!=""?"Scan needs attention":result==null?"Checking this PC…":S.Installed||S.Probe?"Review installed code":!S.Available?"App check unavailable":S.New>0?"New cached matches":S.DNS!="Block verified"?"Review Sift DNS":S.Missing>0?"Partial scan":"No installed matches";
+    string Headline()=>paused?"Monitoring paused":error!=""?"Scan needs attention":result==null?"Checking this PC…":S.Finch==true||S.Installed||S.Probe?"Review installed code":!S.Available?"App check unavailable":S.New>0?"New cached matches":S.DNS!="Block verified"?"Review Sift DNS":S.Missing>0?"Partial scan":"No installed matches";
     void Overview(){
         var s=S;
-        var text=paused?"Resume scans to check for changes.":error!=""?"See the message above.":result==null?"Reading local Claude files.":s.Installed||s.Probe?"A code match warrants review. Execution is unconfirmed.":!s.Available?"Open Claude Desktop, then scan again.":s.New>0?$"{s.New} new cached scripts match monitored indicators.":s.DNS!="Block verified"?"Check the optional host rule in Settings.":s.Missing>0?"Some local folders were unavailable.":s.Code+s.Patterns+s.Schedules>0?"Only local cache or storage traces were found.":"No known indicators in the files checked.";
+        var text=paused?"Resume scans to check for changes.":error!=""?"See the message above.":result==null?"Reading local Claude files.":s.Finch==true||s.Installed||s.Probe?"A code match warrants review. Execution is unconfirmed.":!s.Available?"Open Claude Desktop, then scan again.":s.New>0?$"{s.New} new cached scripts match monitored indicators.":s.DNS!="Block verified"?"Check the optional host rule in Settings.":s.Missing>0?"Some local folders were unavailable.":s.Code+s.Patterns+s.Schedules>0?"Only local cache or storage traces were found.":"No known indicators in the files checked.";
         var title=T(Headline(),29,"#FFFFFF",true);title.Margin=new Thickness(0,7,0,5);
         var art=new Canvas{Width=280,Height=145,ClipToBounds=true};
         for(int j=0;j<22;j++){
@@ -209,6 +217,14 @@ public partial class Dashboard:Window {
         Add(Btn(focus==0?"Open settings":"Review scans",()=>Go(focus==0?4:2)));
     }
     void History(){
+        Add(PanelOf(Row(Stack(T("Umber Finch   •   "+S.FinchStatus,15,Ink,true),
+            T("Archived locally until cleared. A match cannot confirm execution.",13,Gray)),
+            Btn("Export redacted CSV…",()=>{
+                var save=new Microsoft.Win32.SaveFileDialog{Filter="CSV files|*.csv",FileName="Privacy-Watch.csv"};
+                if(save.ShowDialog(this)==true){archive.Export(save.FileName);notice="Redacted CSV saved";UpdateStatus();}
+            }))));
+        Add(Note("Claude updates from local logs",archive.Events.Length==0?"No supported entries found. Scan versions are included in the export.":
+            string.Join("\n",archive.Events.Reverse().Take(4).Select(x=>x.Replace("[info] [updater] Previous update install succeeded ","")))));
         Choices(new[]{"All scans","For review","New scripts"},filter,i=>{filter=i;selected=null;Render();});
         var rows=state.History.Where(x=>filter==0||(filter==1?x.Review:x.New>0)).ToList();
         var label=T("");label.LineHeight=22;
@@ -221,9 +237,9 @@ public partial class Dashboard:Window {
             Add(table);var copy=Btn("Copy summary",()=>Clipboard.SetText(label.Text));copy.VerticalAlignment=VerticalAlignment.Center;
             Add(PanelOf(Row(label,copy)));
         }else Add(Note("No matching scans","Choose another filter or wait for the next scan."));
-        Add(Row(T($"{rows.Count:N0} scans   •   Up to 1,440 summaries stored locally",13,Gray),Btn("Clear history…",()=>{
-            if(MessageBox.Show("Remove all saved scans? Notification baselines and DNS rules will remain.","Clear history",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes){
-                state.History.Clear();Desktop.Save(state);notice="";Render();
+        Add(Row(T($"{rows.Count:N0} scans   •   Latest 1,440 shown",13,Gray),Btn("Clear history…",()=>{
+            if(MessageBox.Show("Remove all recent scans and archived summaries? Claude logs remain and may be imported again. Notification baselines and DNS rules will remain.","Clear history",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)==MessageBoxResult.Yes){
+                archive.Clear();state.History.Clear();Desktop.Save(state);notice="";Render();
             }
         })));
     }
@@ -246,6 +262,6 @@ public partial class Dashboard:Window {
         });
         rule.IsEnabled=!paused&&!busy&&S.DNS is "No rule" or "Block verified" or "Rule installed" or "Check DNS";
         Add(PanelOf(Row(T("Sift DNS    •    "+S.DNS,15,Ink,true),rule)));
-        Add(Note("Claude Privacy Watch   /   1.5.0   •   Build 150","Windows x64 preview. To remove the app, disable startup and undo any optional block first. Exit from the notification area and follow the removal steps in the included guide."));
+        Add(Note("Claude Privacy Watch   /   1.6.0   •   Build 160","Windows x64 preview. To remove the app, disable startup and undo any optional block first. Exit from the notification area and follow the removal steps in the included guide."));
     }
 }

@@ -28,7 +28,7 @@ static class Desktop {
     }
     public static bool Install(){
         if(ProcessPath==null||string.Equals(ProcessPath,Installed,StringComparison.OrdinalIgnoreCase))return false;
-        var q=MessageBox.Show("Install Claude Privacy Watch 1.5.0 for your Windows account?\n\nYes installs the app and creates a Start menu shortcut. No runs this copy without installing. Cancel exits. Startup and DNS changes are optional.",Product,MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+        var q=MessageBox.Show("Install Claude Privacy Watch 1.6.0 for your Windows account?\n\nYes installs the app and creates a Start menu shortcut. No runs this copy without installing. Cancel exits. Startup and DNS changes are optional.",Product,MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
         if(q!=MessageBoxResult.Yes)return q==MessageBoxResult.Cancel;
         Directory.CreateDirectory(Path.GetDirectoryName(Installed)!);
         File.Copy(ProcessPath,Installed,true);

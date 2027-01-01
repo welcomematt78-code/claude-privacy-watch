@@ -67,7 +67,7 @@ struct Dashboard:View {
     @State private var copied=false
     @State private var hovered:Int?
     private var t:Totals? { m.current?.totals }
-    private var installed:Bool { m.package.pattern || m.summitState == .current }
+    private var installed:Bool { m.package.finch == true || m.package.pattern || m.summitState == .current }
     private var newCount:Int { m.history.first?.newScripts ?? 0 }
     private var status:String {
         if m.paused { return "Monitoring paused" }
@@ -83,7 +83,7 @@ struct Dashboard:View {
     private var explanation:String {
         if m.paused { return "Resume scans to check for changes." }
         if let issue=m.issue { return issue }
-        if installed { return "A code match needs review. Execution is unconfirmed." }
+        if installed { return "Review installed indicators in Scan history. Execution is unconfirmed." }
         if m.current == nil { return "Reading the installed app and local cache." }
         if m.package.markers == nil { return "Check that Claude is in Applications." }
         if newCount>0 { return "The latest scan found \(newCount) new matching scripts." }
@@ -163,7 +163,7 @@ struct Dashboard:View {
                 Label(m.alertMode,systemImage:"bell").font(.system(size:12))
             }.buttonStyle(Press()).help("Open notification settings").padding(.vertical,12).padding(.leading,8)
             Divider()
-            Text("Local only   ·   v1.5.0").font(.system(size:11,weight:.medium)).padding(.leading,9).padding(.top,10)
+            Text("Local only   ·   v1.6.0").font(.system(size:11,weight:.medium)).padding(.leading,9).padding(.top,10)
         }.frame(width:173).padding(.horizontal,14).padding(.top,46).padding(.bottom,21).foregroundStyle(slate).background(.white)
     }
     var overview:some View {
@@ -298,8 +298,9 @@ struct Dashboard:View {
         }
     }
     func review(_ r:Record)->Bool {
-        r.protection != .verified || r.summitState == .current || r.summitState == .unknown || r.packageProbe == true || (r.newScripts ?? 0)>0 || r.missing>0
+        r.finch == true || r.protection != .verified || r.summitState == .current || r.summitState == .unknown || r.packageProbe == true || (r.newScripts ?? 0)>0 || r.missing>0
     }
+    @State private var showUpdates = false
     var history:some View {
         let rows=m.history.filter { filter==0 || (filter==1 ? review($0):($0.newScripts ?? 0)>0) }
         let row=rows.first { $0.date==selected } ?? rows.first
@@ -310,12 +311,32 @@ struct Dashboard:View {
                 }.pickerStyle(.segmented).labelsHidden().frame(width:310)
                 Text(rows.count==1 ? "1 scan":"\(rows.count) scans").foregroundStyle(slate)
                 Spacer()
-                Button("Clear history…"){m.confirm=true}.disabled(m.history.isEmpty)
+                Button("Clear history…"){m.confirm=true}
                     .confirmationDialog("Clear saved scans?",isPresented:$m.confirm) {
                         Button("Clear history",role:.destructive){m.clearHistory(); selected=nil}
                         Button("Cancel",role:.cancel){}
-                    } message:{Text("Current findings, notification baselines and DNS settings stay in place.")}
+                    } message:{Text("Deletes recent scans and the local archive. Claude logs and exported copies remain. Updates can be imported again.")}
             }
+            HStack {
+                VStack(alignment:.leading) {
+                    Text("Umber Finch  ·  " + (m.package.finch.map { $0 ? "Detected":"No match" } ?? "Unavailable")).font(.headline)
+                    Text(m.archiveStatus).font(.caption)
+                }
+                Spacer()
+                Button("Updates (\(m.installs.count))") { showUpdates = true }
+                    .sheet(isPresented:$showUpdates) {
+                        VStack(alignment:.leading,spacing:14) {
+                            Text("Claude update history").font(.title2.bold())
+                            Text("Successful updates found in local logs. Installation alone cannot establish execution.")
+                            List(m.installs.reversed(),id:\.self) { item in
+                                let f = item.components(separatedBy:",")
+                                if f.count == 15 { Text(f[1]+"     "+f[3]+"  →  "+f[2]).monospacedDigit() }
+                            }.overlay { if m.installs.isEmpty { Text("No supported update entries found") } }
+                            Button("Done"){showUpdates=false}.keyboardShortcut(.defaultAction)
+                        }.padding(22).frame(width:560,height:420)
+                    }
+                Button("Export redacted CSV…"){m.exportReport()}
+            }.panel(12)
             Table(rows,selection:$selected) {
                 TableColumn("Scan time"){Text($0.date.formatted(date:.numeric,time:.standard))}.width(min:150)
                 TableColumn("Sift DNS"){Text($0.protection.rawValue)}.width(min:120)
@@ -324,7 +345,7 @@ struct Dashboard:View {
                 TableColumn("New scripts"){Text($0.newScripts?.formatted() ?? "—")}.width(84)
             }.overlay { if rows.isEmpty { ContentUnavailableView("No matching scans",systemImage:"clock") } }
             if let r=row {
-                let summary="\(r.date.formatted(date:.abbreviated,time:.standard))  ·  Claude \(r.claudeVersion ?? "unknown")\nSift DNS: \(r.protection.rawValue)  ·  Summit: \(r.summitState?.rawValue ?? "Legacy")  ·  Installed probe: \(r.packageProbe.map{$0 ? "Match":"Clear"} ?? "—")\nCached pixels: \(r.pixels)  ·  Summit files: \(r.code)  ·  Cached probes: \(r.cacheProbes?.formatted() ?? "—")  ·  New scripts: \(r.newScripts?.formatted() ?? "—")\nFiles: \(r.files)  ·  Skipped: \(r.skipped)  ·  Missing folders: \(r.missing)"
+                let summary="\(r.date.formatted(date:.abbreviated,time:.standard))  ·  Claude \(r.claudeVersion ?? "unknown")\nSift DNS: \(r.protection.rawValue)  ·  Summit: \(r.summitState?.rawValue ?? "Legacy")  ·  Finch: \(r.finch.map{$0 ? "Detected":"No match"} ?? "Unknown")  ·  Installed probe: \(r.packageProbe.map{$0 ? "Match":"Clear"} ?? "—")\nCached pixels: \(r.pixels)  ·  Summit files: \(r.code)  ·  Cached probes: \(r.cacheProbes?.formatted() ?? "—")  ·  New scripts: \(r.newScripts?.formatted() ?? "—")\nFiles: \(r.files)  ·  Skipped: \(r.skipped)  ·  Missing folders: \(r.missing)"
                 HStack {
                     Text(summary).lineSpacing(4).font(.system(size:12)).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                     Spacer()
@@ -347,7 +368,7 @@ struct Dashboard:View {
                 note("Glistening Summit alerts","We check app.asar and ion-dist.asar in /Applications/Claude.app at startup and after changes. Detected means a known name appears in the installed files. Historical means only cached or stored traces were found, regardless of age. Renamed, compressed or remotely loaded code may go undetected. Alerts fire once per affected version and reset after a clear app check. Enable banners in System Settings → Notifications → Claude Privacy Watch or use the built-in dialog.")
                 note("Reading the indicators","Pixels are cached successful 1×1 GIF responses. Scripts include loaders. Glistening Summit counts code references. Reporting code is a subset, and schedule traces are storage files that may contain deleted keys. These indicators alone cannot establish execution, spyware, outgoing traffic or what a server received.")
                 note("Scope and limitations","The Blood engine reads Claude Desktop’s HTTP cache, shared dictionary and local storage. Missing folders, unsupported formats, incomplete records and the 8 MiB size limit affect coverage. Cache eviction can reduce counts. Dates reflect file changes in local time. The chart uses up to 2,048 matches per series.")
-                note("Data stays on this Mac","History keeps up to 1,440 summaries in app preferences. Use Scan history to clear them. Local checksums prevent duplicate script alerts. No URLs from the cache, message contents or account identifiers are saved. This independent utility is unaffiliated with Anthropic and Sift.")
+                note("Data stays on this Mac","The latest 1,440 scans appear here. Local summaries stay archived until cleared. Export includes times, versions and counts. Umber Finch checks the named binary and archive markers. A match does not establish execution. Use Scan history to clear them. Local checksums prevent duplicate script alerts. No URLs from the cache, message contents or account identifiers are saved. This independent utility is unaffiliated with Anthropic and Sift.")
             }.panel(24)
         }
     }
